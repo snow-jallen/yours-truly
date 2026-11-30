@@ -296,12 +296,22 @@ Which list an import writes into is chosen on the import screen, per import, bec
 genuinely is a decision per import: an updated roster goes back into the file it came
 from, and a different set of people belongs in a file of its own where importing one can
 never mark the other as gone. The plan is computed against the chosen list through
-`AppServices.DbAt`, and applying it makes that list the open one.
+`AppServices.ForPlanningAsync`, which makes nothing: a list not there yet is planned
+against an empty one in memory, and one that is there is read read-only. Applying the
+plan goes through `AppServices.DbAtAsync`, and makes that list the open one.
+
+Opening a file as a list goes through `AppDatabase.Prepare`, which refuses rather than
+"fixes" three things: a list made by a newer version, another program's database, and a
+file that is not a database. An older list is copied to
+`backups/<name>.before-<migration>.db` before it is upgraded. A list that will not open
+never stops the app starting; `AppServices.OpenProblem` says why on the no-list screen.
 
 The settings cannot live in any of them, for the obvious reason: a list cannot be the
 thing that remembers where the other lists are. They live in `AppPaths.Settings` — the
 per-user application-data folder, which is `~/Library/Application Support` on a Mac
 rather than the `~/.config` that .NET's `SpecialFolder.ApplicationData` reports there.
+The log lives apart from them in `AppPaths.Logs`, so a log folder zipped up for whoever
+is helping never carries the passwords.
 
 ## Sending
 
@@ -315,9 +325,13 @@ Somebody who ticks Text and Email gets the message twice, once each way. Two num
 therefore worth saying and the summary carries both: how many people hear from you, and
 how many messages that is.
 
-`BroadcastService` writes each delivery before attempting the next. A send that is
-interrupted half way therefore leaves an honest record: the messages already sent cannot
-be unsent, and the user has to be able to see which those were.
+`BroadcastService` writes each delivery down as Pending before handing it to the sender,
+and updates it as soon as the sender answers. A send that is interrupted half way
+therefore leaves an honest record: the messages already sent cannot be unsent, and the
+user has to be able to see which those were. A delivery still Pending was in flight when
+it stopped and "may have been sent"; a batch with no `SentAt` did not finish. A failure
+that belongs to the whole route (`SendOutcome.StopsRoute`) or a route not set up stops
+that channel, with one reason, and the others carry on.
 
 Every sender turns its provider's failures into a sentence the user can act on. "535
 5.7.8" and "21610" tell the people this app is for exactly nothing; "Gmail needs an app
