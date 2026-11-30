@@ -20,3 +20,6 @@ settings.json
 # Isolated worktrees and the subagent-driven-development scratch workspace.
 .claude/worktrees/
 .superpowers/
+
+# Test results written by `dotnet test --logger trx`, as CI does.
+TestResults/
