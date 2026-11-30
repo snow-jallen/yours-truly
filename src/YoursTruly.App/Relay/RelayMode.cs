@@ -7,7 +7,7 @@ using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Platform;
 using Avalonia.Threading;
 using YoursTruly.Core.Diagnostics;
-using YoursTruly.Messaging.Mac;
+using YoursTruly.Messaging;
 using YoursTruly.Messaging.Relay;
 using YoursTruly.Messaging.Settings;
 
@@ -50,9 +50,12 @@ public sealed class RelayMode
             return 0;
         }
 
+        // The allowance is remembered on disk, so restarting the relay does not hand out
+        // a fresh day's worth of texts.
         var server = new RelayServer(
             settings.RelayHost.Key,
-            new MessagesTextSender(new AppleScriptRunner()),
+            MessageSenders.ThisMacsMessages(),
+            new SendAllowance(file: Path.Combine(AppPaths.Settings, "relay-allowance.txt")),
             version: Running?.ToString() ?? "");
         try
         {

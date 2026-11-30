@@ -321,7 +321,7 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
         try
         {
             var settings = store.Load();
-            var sender = new VoiceSender(new TwilioGateway(settings.Twilio), settings.Twilio);
+            var sender = MessageSenders.Voice(settings);
             var session = await sender.StartRecordingAsync();
 
             Log.Record("voice.record", Log.Details(("started", session is { CallSid.Length: > 0 })));
@@ -365,7 +365,7 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
                 return;
             }
 
-            var sender = new VoiceSender(new TwilioGateway(settings.Twilio), settings.Twilio);
+            var sender = MessageSenders.Voice(settings);
             var outcome = await sender.PreviewAsync(
                 settings.Twilio.TestNumber.Trim(),
                 new OutgoingMessage(Subject, Signed, HasRecording ? RecordingUrl : null, SpeakAloud));
@@ -739,22 +739,7 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
         try
         {
             var settings = store.Load();
-            var senders = new Dictionary<Core.Domain.Channel, IMessageSender>
-            {
-                [Core.Domain.Channel.Email] = new EmailSender(new SmtpTransport(), settings.EmailAs),
-                [Core.Domain.Channel.Text] = settings.TextVia switch
-                {
-                    TextTransport.MacMessages => new MessagesTextSender(new AppleScriptRunner()),
-                    TextTransport.AndroidGateway =>
-                        new AndroidGatewayTextSender(new HttpClient(), settings.AndroidGateway),
-                    TextTransport.MacRelay => new RelayTextSender(
-                        new HttpClient { Timeout = RelayTextSender.Patience }, settings.MacRelay),
-                    TextTransport.BlueBubbles => new BlueBubblesTextSender(
-                        new HttpClient { Timeout = BlueBubblesTextSender.Patience }, settings.BlueBubbles),
-                    _ => new TextSender(new TwilioGateway(settings.Twilio), settings.Twilio),
-                },
-                [Core.Domain.Channel.Voice] = new VoiceSender(new TwilioGateway(settings.Twilio), settings.Twilio),
-            };
+            var senders = MessageSenders.For(settings);
 
             await using var db = services.Db();
             var service = new BroadcastService(db, senders, paceTexts: settings.TextVia.NeedsPacing());
