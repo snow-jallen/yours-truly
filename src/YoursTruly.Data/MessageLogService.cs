@@ -107,8 +107,12 @@ public sealed record SentDelivery(
 
     public string When => At is { } at ? at.ToLocalTime().ToString("h:mm tt") : "—";
 
+    // Exactly one of these four is true for any delivery, so the screen draws exactly
+    // one result: it once drew "Failed" and "Failed" again in grey on top of it.
     public bool Delivered => Status == DeliveryStatus.Sent;
     public bool Wrong => Status is DeliveryStatus.Failed;
+    public bool NotSent => Status is DeliveryStatus.Skipped;
+    public bool Unsure => !Delivered && !Wrong && !NotSent;
 }
 
 /// <summary>A message already sent, as the starting point for sending it to more

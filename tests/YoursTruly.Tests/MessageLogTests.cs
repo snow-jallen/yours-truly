@@ -150,6 +150,21 @@ public sealed class MessageLogTests : IDisposable
         Assert.Equal(new HashSet<Guid> { people[1].Id, people[2].Id }, earlier.Missed);
     }
 
+    /// <summary>The screen draws one result per row from these flags. A failed row once
+    /// drew two, one on top of the other.</summary>
+    [Theory]
+    [InlineData(DeliveryStatus.Sent, "Sent")]
+    [InlineData(DeliveryStatus.Failed, "Failed")]
+    [InlineData(DeliveryStatus.Skipped, "Skipped")]
+    [InlineData(DeliveryStatus.Pending, "May have been sent")]
+    public void Every_delivery_shows_exactly_one_result(DeliveryStatus status, string label)
+    {
+        var delivery = new SentDelivery(Guid.NewGuid(), "Ashgrove, Test", Channel.Email, "a@example.com", status, null, null);
+        var shown = new[] { delivery.Delivered, delivery.Wrong, delivery.NotSent, delivery.Unsure };
+        Assert.Single(shown, on => on);
+        Assert.Equal(label, delivery.StatusLabel);
+    }
+
     /// <summary>Progress&lt;T&gt; posts to a context; this reports on the spot, so a
     /// test can stop a send at an exact point.</summary>
     private sealed class SynchronousProgress(Action<BroadcastProgress> report) : IProgress<BroadcastProgress>
