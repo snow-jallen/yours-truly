@@ -56,11 +56,12 @@
           <!-- The mark itself rather than a letter in a coloured square. The icon
                carries its own dark tile, so it sits on the light theme and the dark
                one without needing a version of each. -->
-          <Image Width="28" Height="28" Source="avares://YoursTruly.App/app-icon.png"/>
+          <Image Width="28" Height="28" Source="avares://YoursTruly.App/app-icon.png"
+                 AutomationProperties.AccessibilityView="Raw"/>
           <StackPanel VerticalAlignment="Center">
             <TextBlock Text="yours truly" FontSize="16" FontWeight="SemiBold"
                        Foreground="{DynamicResource Ink}"/>
-            <TextBlock Text="{Binding SenderLabel}" FontSize="9" LetterSpacing="0.6"
+            <TextBlock Text="{Binding SenderLabel}" FontSize="11" LetterSpacing="0.4"
                        FontWeight="SemiBold" Foreground="{DynamicResource Ink3}"
                        TextWrapping="Wrap" MaxWidth="150"/>
           </StackPanel>
@@ -74,9 +75,17 @@
           <StackPanel Spacing="4">
             <TextBlock Text="Your list" FontSize="11.5" FontWeight="SemiBold"
                        Foreground="{DynamicResource Ink2}"/>
+            <!-- Not while a send is running: opening another list rebuilds every screen
+                 while the send goes on writing to this one. Says why rather than just
+                 going grey. -->
             <ComboBox Name="ListSwitcher" HorizontalAlignment="Stretch"
                       ItemsSource="{Binding Lists}" SelectedItem="{Binding OpenList}"
-                      PlaceholderText="No list open"/>
+                      PlaceholderText="No list open" IsEnabled="{Binding CanSwitchList}"
+                      ToolTip.Tip="{Binding SwitchListHint}" ToolTip.ShowOnDisabled="True"
+                      AutomationProperties.Name="Your list"/>
+            <TextBlock Text="Opening another list waits until the send has finished." FontSize="11"
+                       TextWrapping="Wrap" Foreground="{DynamicResource Ink2}"
+                       IsVisible="{Binding !CanSwitchList}"/>
             <TextBlock Text="{Binding ListStatus}" FontSize="10.5" TextWrapping="Wrap"
                        Foreground="{DynamicResource Crit}"
                        IsVisible="{Binding ListStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
@@ -99,21 +108,77 @@
                      IsVisible="{Binding UpdateCaption, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
         </StackPanel>
 
+        <!-- Each entry has an access key (Alt and the underlined letter), written as
+             AccessText so the rail's own template need not know about them. -->
         <StackPanel Spacing="2">
-          <RadioButton Name="NavPeople" Classes="nav" GroupName="nav" IsChecked="True" Content="People"
-                       Click="OnPeople"/>
-          <RadioButton Name="NavGroups" Classes="nav" GroupName="nav" Content="Groups" Click="OnGroups"/>
-          <RadioButton Name="NavSend" Classes="nav" GroupName="nav" Content="Send a message" Click="OnSend"/>
+          <RadioButton Name="NavPeople" Classes="nav" GroupName="nav" IsChecked="True"
+                       AutomationProperties.Name="People" Click="OnPeople">
+            <AccessText Text="_People"/>
+          </RadioButton>
+          <RadioButton Name="NavGroups" Classes="nav" GroupName="nav"
+                       AutomationProperties.Name="Groups" Click="OnGroups">
+            <AccessText Text="_Groups"/>
+          </RadioButton>
+          <RadioButton Name="NavSend" Classes="nav" GroupName="nav"
+                       AutomationProperties.Name="Send a message" Click="OnSend">
+            <AccessText Text="_Send a message"/>
+          </RadioButton>
           <!-- Only offered when it has something on it. A permanent entry that usually
                says "nothing has changed" is one you learn to stop looking at. -->
-          <RadioButton Name="NavChanges" Classes="nav" GroupName="nav" Content="Changes since import"
-                       IsVisible="{Binding HasChanges}" Click="OnChanges"/>
-          <RadioButton Name="NavHistory" Classes="nav" GroupName="nav" Content="Sent Messages" Click="OnHistory"/>
-          <RadioButton Name="NavSetup" Classes="nav" GroupName="nav" Content="Setup" Click="OnSetup"/>
+          <RadioButton Name="NavChanges" Classes="nav" GroupName="nav"
+                       AutomationProperties.Name="Changes since import"
+                       IsVisible="{Binding HasChanges}" Click="OnChanges">
+            <AccessText Text="_Changes since import"/>
+          </RadioButton>
+          <RadioButton Name="NavHistory" Classes="nav" GroupName="nav"
+                       AutomationProperties.Name="Sent messages" Click="OnHistory">
+            <AccessText Text="Sent _messages"/>
+          </RadioButton>
+          <RadioButton Name="NavSetup" Classes="nav" GroupName="nav"
+                       AutomationProperties.Name="Setup" Click="OnSetup">
+            <AccessText Text="Se_tup"/>
+          </RadioButton>
+
+          <!-- A send running, from whichever screen: how far it has got, and back to
+               Send to watch or stop it. -->
+          <Button Name="RailSending" Classes="quiet" Margin="0,10,0,0" Padding="10,8"
+                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                  IsVisible="{Binding Session.IsSending}" Command="{Binding ReturnToSendCommand}"
+                  ToolTip.Tip="Back to Send a message, to watch it or stop it">
+            <StackPanel Spacing="5">
+              <TextBlock Text="{Binding Session.RailLine}" FontSize="12.5" FontWeight="SemiBold"
+                         TextWrapping="Wrap" Foreground="{DynamicResource AccentInk}"/>
+              <ProgressBar Minimum="0" Maximum="{Binding Session.Total}" Value="{Binding Session.Done}"
+                           Height="4" CornerRadius="2" Background="{DynamicResource Line}"
+                           Foreground="{DynamicResource Accent}"
+                           AutomationProperties.Name="How much of the send is done"/>
+            </StackPanel>
+          </Button>
         </StackPanel>
       </DockPanel>
     </Border>
 
     <ContentControl Grid.Column="1" Content="{Binding Current}"/>
+
+    <!-- Closing in the middle of a send asks first, in the window. Over everything, so
+         nothing else can be clicked until it has an answer. -->
+    <Border Grid.Column="0" Grid.ColumnSpan="2" Background="#99000000"
+            IsVisible="{Binding AskingToClose}">
+      <Border Classes="card" MaxWidth="460" Padding="22,20" HorizontalAlignment="Center"
+              VerticalAlignment="Center" Background="{DynamicResource Surface}">
+        <StackPanel Spacing="12">
+          <TextBlock Classes="h2" FontSize="18" Text="Still sending" TextWrapping="Wrap"/>
+          <TextBlock Text="{Binding CloseQuestion}" FontSize="13.5" TextWrapping="Wrap"
+                     Foreground="{DynamicResource Ink}" AutomationProperties.LiveSetting="Assertive"/>
+          <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Ink2}"
+                     Text="If you stop, everybody it hasn't reached yet is listed on Sent messages, where “Send to the rest” finishes it."/>
+          <StackPanel Orientation="Horizontal" Spacing="9">
+            <Button Name="KeepSending" Classes="primary" Content="Keep sending" IsDefault="True" IsCancel="True"
+                    Command="{Binding KeepSendingCommand}"/>
+            <Button Content="Stop and close" Command="{Binding StopAndCloseCommand}"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </Border>
   </Grid>
 </Window>

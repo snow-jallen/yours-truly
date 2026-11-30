@@ -3,7 +3,9 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Platform.Storage;
+using YoursTruly.App.Sending;
 using YoursTruly.App.ViewModels;
+using YoursTruly.Core.Diagnostics;
 
 namespace YoursTruly.App.Views;
 
@@ -16,15 +18,33 @@ public partial class MainWindow : Window, IFilePicker, IClipboardWriter, IDataba
         AvaloniaXamlLoader.Load(this);
     }
 
-    public MainWindow(AppServices services, IUpdates? updates = null) : this()
+    public MainWindow(AppServices services, IUpdates? updates = null, SendSession? session = null) : this()
     {
-        _model = new MainWindowViewModel(services, this, this, updates);
+        _model = new MainWindowViewModel(services, this, this, updates, session);
         DataContext = _model;
+        _model.CloseNow += () =>
+        {
+            _closingAnyway = true;
+            Close();
+        };
         _model.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(MainWindowViewModel.Current)) MarkRail();
         };
         FirstScreen = Show(m => m.OpenFirstScreenAsync());
+    }
+
+    /// <summary>Set once the user has chosen to stop a running send and close, so the
+    /// second Closing goes through.</summary>
+    private bool _closingAnyway;
+
+    /// <summary>Closing in the middle of a send cuts it off, so the window asks first —
+    /// in the window, not in a dialog box of the system's — and stays open until it
+    /// has an answer.</summary>
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        if (!_closingAnyway && _model is not null && !_model.MayClose()) e.Cancel = true;
+        base.OnClosing(e);
     }
 
     /// <summary>Finishes when the first screen has been chosen and loaded. Tests wait on
@@ -120,7 +140,8 @@ public partial class MainWindow : Window, IFilePicker, IClipboardWriter, IDataba
         }
         catch (Exception failure)
         {
-            _model.Current = new ScreenFailedViewModel(failure.Message);
+            Log.Failure("screen.open", failure);
+            _model.Current = new ScreenFailedViewModel(ScreenFailedViewModel.Plain);
         }
     }
 }
