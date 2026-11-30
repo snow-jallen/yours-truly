@@ -35,14 +35,15 @@ public static class FollowUp
         };
     }
 
-    /// <summary>People whose copy was with the provider when the send stopped. Left
+    /// <summary>People whose copy may or may not have gone: it was with the provider
+    /// when the send stopped, or the provider took it and then never said. Left
     /// unticked, because sending again may tell them twice, and said out loud, because
     /// leaving them out silently may tell them never.</summary>
     public static string MaybeHaveIt(int maybe) => maybe switch
     {
         0 => "",
-        1 => "1 person may already have it (the app was closed or stopped while sending to them) — tick them to send again.",
-        _ => $"{maybe} may already have it (the app was closed or stopped while sending to them) — tick them to send again.",
+        1 => "1 person may already have it (nobody could tell whether their copy went — see Sent messages) — tick them to send again.",
+        _ => $"{maybe} may already have it (nobody could tell whether their copy went — see Sent messages) — tick them to send again.",
     };
 
     private static string When(DateTime sentOn, DateTime today) =>

@@ -15,8 +15,8 @@ public sealed record SentBatch(
     int Failed,
     int Skipped)
 {
-    /// <summary>Messages that were with the sender when the send stopped, so nobody
-    /// knows whether they went. Shown as "may have been sent", never as either.</summary>
+    /// <summary>Messages nobody knows went or not: with the sender when the send
+    /// stopped, or handed over and never answered for. Shown as "may have been sent", never as either.</summary>
     public int MaybeSent { get; init; }
 
     /// <summary>The send did not finish: the app was closed, it crashed, or the user
@@ -102,7 +102,7 @@ public sealed record SentDelivery(
     };
 
     /// <summary>Handed to the sender and never answered for: the send stopped while it
-    /// was in flight. It may have gone; it may not.</summary>
+    /// was in flight, or the sender lost track of it. It may have gone; it may not.</summary>
     public bool MaybeSent => Status == DeliveryStatus.Pending;
 
     public string When => At is { } at ? at.ToLocalTime().ToString("h:mm tt") : "—";

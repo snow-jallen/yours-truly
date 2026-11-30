@@ -390,6 +390,56 @@ public sealed class BroadcastServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_sender_that_cannot_tell_whether_it_went_leaves_it_as_may_have_been_sent()
+    {
+        using var db = Open();
+        const string said = "Your Mac took too long to answer. It may still have sent it.";
+        var text = new ScriptedSender(Channel.Text, _ => SendOutcome.Unknown(said));
+        var service = new BroadcastService(db, new Dictionary<Channel, IMessageSender> { [Channel.Text] = text }, NoWait);
+
+        var first = await PersonAsync(db, "One", Channel.Text);
+        var second = await PersonAsync(db, "Two", Channel.Text);
+        await service.SendAsync("", "Friday", "Everyone (2)", [first, second]);
+
+        // Not a failure, and not a reason to stop: the next person is still sent to.
+        Assert.Equal(2, text.SentTo.Count);
+        var deliveries = await db.MessageDeliveries.AsNoTracking().ToListAsync();
+        Assert.All(deliveries, d =>
+        {
+            Assert.Equal(DeliveryStatus.Pending, d.Status);
+            Assert.Equal(said, d.Error);
+        });
+
+        var log = new MessageLogService(db);
+        var listed = Assert.Single(await log.RecentAsync());
+        Assert.False(listed.Interrupted);
+        Assert.Equal(0, listed.Failed);
+        Assert.Equal(2, listed.MaybeSent);
+        Assert.Equal(0, listed.PeopleMissed);
+        Assert.Equal("", listed.RetryLabel);
+
+        var earlier = await log.EarlierSendAsync(listed.Id);
+        Assert.Empty(earlier!.Missed);
+        Assert.Equal(2, earlier.MaybeReceived.Count);
+    }
+
+    [Fact]
+    public async Task A_sender_unsure_whether_it_went_can_still_stop_the_route()
+    {
+        using var db = Open();
+        var text = new ScriptedSender(Channel.Text,
+            _ => SendOutcome.Unknown("Messages didn't answer within a minute.") with { StopsRoute = true });
+        var service = new BroadcastService(db, new Dictionary<Channel, IMessageSender> { [Channel.Text] = text }, NoWait);
+
+        await service.SendAsync("", "Friday", "Everyone (2)",
+            [await PersonAsync(db, "One", Channel.Text), await PersonAsync(db, "Two", Channel.Text)]);
+
+        Assert.Single(text.SentTo);
+        var statuses = (await db.MessageDeliveries.AsNoTracking().ToListAsync()).Select(d => d.Status).Order();
+        Assert.Equal([DeliveryStatus.Pending, DeliveryStatus.Skipped], statuses);
+    }
+
+    [Fact]
     public async Task Stopping_while_a_message_is_with_the_sender_keeps_it_on_record()
     {
         using var db = Open();

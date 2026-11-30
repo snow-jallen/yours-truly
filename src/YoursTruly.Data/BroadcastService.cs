@@ -241,6 +241,9 @@ public sealed class BroadcastService(
         {
             SendStatus.Sent => DeliveryStatus.Sent,
             SendStatus.Skipped => DeliveryStatus.Skipped,
+            // The sender lost track of it after handing it over. Pending is what the
+            // history shows as "may have been sent", and what "Try again" leaves alone.
+            SendStatus.Unknown => DeliveryStatus.Pending,
             _ => DeliveryStatus.Failed,
         };
         delivery.ProviderMessageId = outcome.ProviderMessageId;

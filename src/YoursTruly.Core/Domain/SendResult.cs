@@ -8,7 +8,8 @@ namespace YoursTruly.Core.Domain;
 /// <param name="Failed">Copies the provider refused.</param>
 /// <param name="LeftOut">People none of whose copies was even tried — no way to reach
 /// them, a channel not set up, or a send stopped before it got to them.</param>
-/// <param name="MaybeSent">Copies that were with the provider when the send stopped.</param>
+/// <param name="MaybeSent">Copies nobody can say went or not: with the provider when
+/// the send stopped, or taken by it and never answered for.</param>
 public sealed record SendTally(int MessagesSent, int PeopleReached, int People, int Failed, int LeftOut, int MaybeSent)
 {
     /// <summary>People this send has not reached, for "315 haven't been sent anything".</summary>
