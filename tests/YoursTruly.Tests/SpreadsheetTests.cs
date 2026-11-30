@@ -57,6 +57,25 @@ public sealed class SpreadsheetTests
         Assert.Equal("b.quilley@example.com", sheet.Rows[1].Cell(1));
     }
 
+    [Theory]
+    [InlineData(';')]
+    [InlineData('\t')]
+    public void Works_out_the_delimiter_of_a_file_longer_than_the_sample(char delimiter)
+    {
+        // The delimiter is judged on the opening rows; a file with more of them than
+        // that must still be judged, not fall back to a comma.
+        var d = delimiter.ToString();
+        var text = new StringBuilder($"Name{d}E-mail{d}Mobile\n");
+        for (var i = 1; i <= 60; i++)
+            text.Append($"Person {i}{d}person{i}@example.com{d}(435) 555-{i:0000}\n");
+
+        var sheet = Read(Encoding.UTF8.GetBytes(text.ToString()), "export.csv");
+
+        Assert.Equal(["Name", "E-mail", "Mobile"], sheet.Columns);
+        Assert.Equal(60, sheet.Rows.Count);
+        Assert.Equal("person60@example.com", sheet.Rows[59].Cell(1));
+    }
+
     [Fact]
     public void Reads_a_google_form_export()
     {
