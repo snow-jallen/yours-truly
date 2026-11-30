@@ -130,9 +130,24 @@ public sealed class EmailSender(ISmtpTransport transport, EmailSettings settings
 
     private bool IsGmail => settings.Host.Contains("gmail", StringComparison.OrdinalIgnoreCase);
 
-    private string PasswordAdvice => IsGmail
+    /// <summary>The address is not a Google one, so no password will ever work: Gmail
+    /// only lets a Google account sign in. Said plainly, before the advice about app
+    /// passwords sends somebody off making one that cannot help.</summary>
+    private string? NotAGoogleAddress =>
+        IsGmail && settings.Address.Split('@') is [_, var domain]
+        && OtherProviders.Any(p => domain.Trim().ToLowerInvariant() is var d && (d == p || d.StartsWith(p + ".", StringComparison.Ordinal)))
+            ? $"Yours Truly can only send through Gmail at the moment, so {Article(domain.Trim())} {domain.Trim().ToLowerInvariant()} address won’t work here. Use a Gmail or Google Workspace address instead."
+            : null;
+
+    private static string Article(string word) =>
+        word.Length > 0 && "aeiouAEIOU".Contains(word[0]) ? "an" : "a";
+
+    private static readonly string[] OtherProviders =
+        ["outlook", "hotmail", "live", "msn", "yahoo", "icloud", "me.com", "mac.com", "aol"];
+
+    private string PasswordAdvice => NotAGoogleAddress ?? (IsGmail
         ? $"Google would not accept that password for {settings.Address}. Gmail needs a 16-character app password, not the password you sign in with. In your Google Account open Security, turn on 2-Step Verification if it is off, then choose App passwords, make one for Yours Truly, and paste it into Setup."
-        : $"{settings.Host} would not accept the address and password for {settings.Address}. Check both on the Setup screen — many mail providers need a separate app password rather than your sign-in one.";
+        : $"{settings.Host} would not accept the address and password for {settings.Address}. Check both on the Setup screen — many mail providers need a separate app password rather than your sign-in one.");
 
     private string TooMuchMailAdvice => IsGmail
         ? "Gmail has stopped accepting messages from this account for today. A Gmail account can send to about 500 people a day. Everything sent so far has gone out; send the rest tomorrow."

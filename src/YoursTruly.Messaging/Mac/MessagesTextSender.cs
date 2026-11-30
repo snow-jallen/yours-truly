@@ -112,7 +112,7 @@ public sealed class MessagesTextSender(IAppleScriptRunner runner) : IMessageSend
             return CredentialCheck.Broken(OffAMac);
 
         if (string.IsNullOrWhiteSpace(address))
-            return CredentialCheck.Broken("Add your own mobile number on the Setup screen so Yours Truly has somewhere to send the test.");
+            return CredentialCheck.Broken("Type your own mobile number into \u2018Your mobile\u2019 at the top of the Setup screen, so the test has somewhere to go.");
 
         var outcome = await SendAsync(
             address,
