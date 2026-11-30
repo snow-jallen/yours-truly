@@ -83,15 +83,10 @@ jobs:
   # or a sort that quietly depends on the machine's language passes on every runner
   # above and fails on somebody's laptop in Germany; German writes 1.234,5 and
   # 29.11.2026, which is about as far from en-US as a common culture gets.
-  #
-  # Reported rather than enforced for now: one known failure, a page count formatted
-  # with N0 (ContactSheetReader) against a test expecting "1,001". Remove
-  # continue-on-error once this job is green, so it stays that way.
   culture:
     name: Test (ubuntu-latest, de-DE)
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true
     env:
       DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: 'false'
       LANG: de_DE.UTF-8
