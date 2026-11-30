@@ -39,6 +39,15 @@ public sealed class PersonNameTests
         Assert.Equal(expected, PersonName.LeadingName(text));
 
     [Theory]
+    [InlineData("Rowan & Marisol Ashgrove", "Rowan Ashgrove|Marisol Ashgrove")]
+    [InlineData("Ashgrove, Rowan and Marisol", "Ashgrove, Rowan|Ashgrove, Marisol")]
+    [InlineData("Rowan Ashgrove & Marisol Fenwick", "Rowan Ashgrove|Marisol Fenwick")]
+    [InlineData("Rowan Ashgrove", "Rowan Ashgrove")]
+    [InlineData("Rowan & 0042", "Rowan")]
+    public void Reads_both_halves_of_a_couple(string text, string expected) =>
+        Assert.Equal(expected.Split('|'), PersonName.LeadingNames(text));
+
+    [Theory]
     // A run usually carries the name and then something else, and asking whether the
     // whole run is a name would throw every one of these away.
     [InlineData("Padme Amidala SW-011", "Padme Amidala")]

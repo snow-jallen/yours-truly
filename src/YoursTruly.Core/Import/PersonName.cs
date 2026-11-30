@@ -30,14 +30,47 @@ public static class PersonName
     /// away entirely. Taking the leading run of name-shaped words gets the name out of
     /// all of them and still refuses "COMLINK MESSAGE ADDRESS" and "SPECIES=HUMAN",
     /// whose words carry no lower case at all.</summary>
-    public static string? LeadingName(string? text)
+    public static string? LeadingName(string? text) => Take(Words(text), 0).Name;
+
+    /// <summary>The names a run begins with: usually one, and two where it names a
+    /// couple — "Rowan &amp; Marisol Ashgrove", "Ashgrove, Rowan and Marisol". Two people
+    /// sharing one address are still two people, and reading only the first of them
+    /// loses the second without a word. Where the first is a single given name, it
+    /// takes the surname the pair share.</summary>
+    public static IReadOnlyList<string> LeadingNames(string? text)
+    {
+        var words = Words(text);
+        var (first, next) = Take(words, 0);
+        if (first is null) return [];
+        if (next >= words.Length || words[next] is not ("&" or "and" or "And")) return [first];
+
+        var (second, _) = Take(words, next + 1);
+        if (second is null || second.Contains(',', StringComparison.Ordinal)) return [first];
+
+        var firstWords = first.Split(' ');
+        var secondWords = second.Split(' ');
+        if (first.EndsWith(',') is false && firstWords[0].EndsWith(',') && secondWords.Length == 1)
+            second = $"{firstWords[0]} {second}";                    // Ashgrove, Rowan & Marisol
+        else if (firstWords.Length == 1 && secondWords.Length > 1)
+            first = $"{first} {secondWords[^1]}";                     // Rowan & Marisol Ashgrove
+        return [first, second];
+    }
+
+    private static string[] Words(string? text) =>
+        ContactPatterns.Clip(text).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>The name starting at word <paramref name="start"/>, and the index of the
+    /// first word after it.</summary>
+    private static (string? Name, int Next) Take(string[] words, int start)
     {
         var taken = new List<string>();
         var particles = new List<string>();
         var counted = 0;
+        var next = start;
 
-        foreach (var word in ContactPatterns.Clip(text).Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        for (; next < words.Length; next++)
         {
+            var word = words[next];
             var comma = word.EndsWith(',');
             var bare = comma ? word[..^1] : word;
 
@@ -60,13 +93,17 @@ public static class PersonName
             // the word belongs to the name and the comma does not.
             taken.Add(taken.Count == 0 && comma ? word : bare);
             counted++;
-            if (comma && taken.Count > 1) break;
-            if (counted == MostWords) break;
+            if ((comma && taken.Count > 1) || counted == MostWords)
+            {
+                next++;
+                break;
+            }
         }
+        next -= particles.Count;   // a dangling particle is not part of the name
 
         // Initials alone are not somebody's name: "J." is a list marker as often as not.
-        if (taken.Count == 0 || taken.All(w => IsInitial(w.TrimEnd(',')))) return null;
-        return string.Join(' ', taken);
+        if (taken.Count == 0 || taken.All(w => IsInitial(w.TrimEnd(',')))) return (null, start);
+        return (string.Join(' ', taken), next);
     }
 
     /// <summary>A word that could be part of a name.
