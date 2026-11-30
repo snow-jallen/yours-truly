@@ -34,6 +34,17 @@ public sealed class PhoneNumberTests
     }
 
     [Theory]
+    [InlineData("+44 (0)20 7946 0958", "+442079460958")]
+    [InlineData("+44 (0) 7700 900123", "+447700900123")]
+    [InlineData("+61 (0)491 570 156", "+61491570156")]
+    public void The_trunk_zero_printed_in_brackets_after_a_country_code_is_not_dialled(string printed, string e164)
+    {
+        // "(0)" is what you dial from inside the country and must be left out from
+        // outside it; kept, it makes a number that does not exist.
+        Assert.Equal(e164, PhoneNumber.Parse(printed)?.E164);
+    }
+
+    [Theory]
     [InlineData("555-0100 x123", "435")]
     [InlineData("(435) 555-0100 ext. 12", null)]
     [InlineData("435-555-0100 extension 7", null)]

@@ -15,7 +15,7 @@ namespace YoursTruly.Core.Domain;
 /// no number is said out loud on the send screen, and a wrong one texts a stranger:
 ///
 /// * Written with a leading <c>+</c> and 8 to 15 digits: kept as written, whatever the
-///   country. A North American one (<c>+1</c>) must still be a real one.
+///   country, less a trunk 0 printed in brackets ("+44 (0)20 ..."). A North American one (<c>+1</c>) must still be a real one.
 /// * Ten digits that make a North American number, or eleven starting with 1: +1.
 /// * Seven digits, only when an area code has been supplied — and then marked as
 ///   assumed, so the app can say so rather than quietly dial the wrong state.
@@ -29,6 +29,10 @@ public sealed partial record PhoneNumber(string E164, bool AreaCodeAssumed)
     {
         var text = WithoutExtension(printed ?? "").Trim();
         if (text.Length == 0) return null;
+
+        // "+44 (0)20 ..." prints the trunk 0 that is dialled only from inside the
+        // country; after a country code it is not part of the number.
+        if (text.StartsWith('+')) text = TrunkZero().Replace(text, "");
 
         var digits = Digits(text);
 
@@ -84,4 +88,7 @@ public sealed partial record PhoneNumber(string E164, bool AreaCodeAssumed)
 
     [GeneratedRegex(@"\s*(?:(?<![a-z])(?:extension|ext|x)(?![a-z])\.?|#)\s*\d+\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex Extension();
+
+    [GeneratedRegex(@"\(\s*0\s*\)")]
+    private static partial Regex TrunkZero();
 }
