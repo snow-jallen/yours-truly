@@ -49,7 +49,20 @@ waiting for one registration.
 
 ## Running it
 
+You need the **.NET 10 SDK**. `global.json` names the exact version (any later 10.0
+patch of the same feature band will do), so a machine that also has another SDK
+installed still builds with this one. Then:
+
+    dotnet tool restore     # dotnet-ef and vpk, at the versions in dotnet-tools.json
     dotnet run --project src/YoursTruly.App
+
+Nothing else needs installing on any platform, Linux included: the window tests run
+headless, on the Skia libraries that come with the packages.
+
+Package versions are all in `Directory.Packages.props`, and every project has a
+committed `packages.lock.json`. After changing a version, `dotnet restore` rewrites
+the lock files; commit them with it. CI restores with `--locked-mode` and fails on
+any difference.
 
 ## Releasing
 
@@ -62,7 +75,8 @@ Put `[skip release]` in the commit message to push without building one.
 
 The workflow runs the tests, then builds and packages on three real runners — Windows,
 Linux and Apple silicon — because an installer has to be made on the system it installs
-onto. There is no Intel Mac build; GitHub's Intel runners now queue for a long time and
+onto. Packaging uses the `vpk` pinned in `dotnet-tools.json`, always the same version as
+the Velopack library the app updates itself with. There is no Intel Mac build; GitHub's Intel runners now queue for a long time and
 often never start, and the workflow says where to add it back.
 
 It publishes the installers to a GitHub release, with named download links at the top of
@@ -71,6 +85,17 @@ version exists. A release is a flat list of files with no folders to tidy into, 
 only lever is publishing fewer: the Squirrel-era `RELEASES` files and the
 `assets.*.json` notes are dropped, because nothing reads them. **If an update ever stops
 being found, putting those back is the first thing to try.**
+
+Only the last step, which publishes, can write to the repository, and it runs nothing
+from the repository or from a third party. Beside the files it publishes
+`SHA256SUMS.txt` and a signed build attestation, so anybody can check that a download
+is the one built here: `gh attestation verify <file> --repo snow-jallen/yours-truly`.
+It runs in a `release` environment, which is where a required reviewer goes if
+releases should wait for a click.
+
+Pull requests and pushes to other branches run the tests on Windows, macOS and Linux
+(`.github/workflows/ci.yml`), plus once on Linux in German to catch anything that
+assumes an English machine. Each run's summary lists what it skipped.
 
 The installers are unsigned — signing needs a paid Apple or Microsoft developer account
 — so both operating systems warn on first launch. The release notes say how to get past
@@ -89,7 +114,8 @@ To build one locally without packaging:
 
     dotnet test
 
-About 470 tests, a few seconds. The suite never needs a real directory. The PDF reader
+About a thousand tests, a few seconds. The suite never needs a real directory, or
+anything else that is not in the repository. The PDF reader
 is tested two ways: against synthetic files built in code with the same geometry as real
 ones — three laid out like directory exports, one like a soccer roster, one with no
 table in it at all — and against the six real PDFs in [`samples/`](samples/), which are
@@ -98,7 +124,18 @@ fails the build. The window itself is tested headless, so a mistyped binding fai
 build rather than the user. If you drop a genuine export in
 `tests/YoursTruly.Tests/Fixtures/private/` (gitignored), extra tests run against it and
 check that every person the file's own footer counts comes back with a readable name,
-phone, e-mail and birthday.
+phone, e-mail and birthday. Without the files those tests skip; set
+`YOURSTRULY_REQUIRE_PRIVATE_FIXTURES=1` to make a missing one fail instead, which is
+worth doing before a release on the machine that has them.
+
+A test also fails if `assets/draw-icon.swift` changes without the icons being redrawn
+from it: run `assets/build-icons.sh` on a Mac and commit what it writes.
+
+`PrivacyGuardTests` fails on any phone number outside the 555 range, or e-mail
+address off a reserved domain, anywhere in the repository. To have it checked before
+each commit rather than after the push:
+
+    git config core.hooksPath .githooks
 
 ## Testing with a Twilio trial account
 

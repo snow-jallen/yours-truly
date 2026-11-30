@@ -19,8 +19,21 @@ originally written for.
 | `private/singles.pdf`     | a 29-page directory export, 427 people |
 | `private/callings.pdf`    | a 9-page export with a second table above the first, 428 people |
 | `private/member-list.pdf` | a 5-page export of one unit, 160 people |
+| `private/directory.pdf`   | a printed directory: households in bands down the page, no table anywhere in it |
 
 Any PDF of a table of people works; the page and person counts the tests assert are
-in `RealReportTests`, beside the file each belongs to.
+in `RealReportTests`, beside the file each belongs to. The directory's checks are in
+`DirectoryPrintoutTests`.
+
+## Making sure they actually ran
+
+A skipped test passes. So on the machine that has the files, before a release, run
+
+    YOURSTRULY_REQUIRE_PRIVATE_FIXTURES=1 dotnet test
+
+(`$env:YOURSTRULY_REQUIRE_PRIVATE_FIXTURES = "1"; dotnet test` in PowerShell). With
+it set, a missing file is a failure naming the file instead of a skip, so an export
+that was renamed, moved or never copied over cannot pass unnoticed. CI never sets
+it: the runners have no real files and never should.
 
 Delete them when you are finished with them.

@@ -1,0 +1,25 @@
+#!/bin/sh
+# Refuses a commit while the working tree holds a phone number outside the 555 range
+# or an e-mail address off a reserved domain: CLAUDE.md's first rule, checked before
+# the commit exists rather than after it has been pushed. A few seconds.
+#
+# Turn it on once per clone:   git config core.hooksPath .githooks
+# Skip it, knowing why:        git commit --no-verify
+#
+# It reads the files on disk, not only what is staged, so an unstaged file can stop
+# a commit too. That is deliberate: it is about to be committed next.
+set -e
+cd "$(git rev-parse --show-toplevel)"
+
+if ! command -v dotnet >/dev/null 2>&1; then
+  echo "pre-commit: dotnet is not on PATH, so the privacy check did not run." >&2
+  exit 0
+fi
+
+if ! dotnet test tests/YoursTruly.Tests --nologo --verbosity quiet \
+     --filter "FullyQualifiedName~YoursTruly.Tests.PrivacyGuardTests"; then
+  echo >&2
+  echo "pre-commit: something in the working tree looks like a real phone number or" >&2
+  echo "e-mail address (the list is above). Use a 555 number or an example.com address." >&2
+  exit 1
+fi
