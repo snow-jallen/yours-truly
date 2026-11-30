@@ -262,14 +262,24 @@ public static class NetworkScope
         "X-Real-IP", "True-Client-IP", "X-Client-IP",
     };
 
-    /// <summary>Who a wrong key is counted against. An IPv6 computer can take a fresh
-    /// address from its /64 for every guess, so the /64 is what gets locked out.</summary>
+    /// <summary>Who a wrong key is counted against. An IPv6 computer on the internet can
+    /// take a fresh address from its /64 for every guess, so for a global address the
+    /// /64 is what gets locked out.
+    ///
+    /// Not for link-local or unique-local addresses. Every device on a link shares
+    /// fe80::/64 — that is how the Mac is reached by its .local name — and a home network
+    /// or a whole tailnet shares one unique-local prefix, so grouping those would let one
+    /// computer with a wrong key lock out everybody else. They are counted address by
+    /// address, scope and all: only the network check lets them in at all, so there is
+    /// no stranger behind them inventing addresses.</summary>
     public static string Who(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
         if (address.AddressFamily != AddressFamily.InterNetworkV6) return address.ToString();
 
         var b = address.GetAddressBytes();
+        if (address.IsIPv6LinkLocal || (b[0] & 0xFE) == 0xFC) return address.ToString();
+
         Array.Clear(b, 8, 8);
         return new IPAddress(b) + "/64";
     }

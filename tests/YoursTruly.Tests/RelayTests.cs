@@ -894,6 +894,19 @@ public sealed class RelayTests : IAsyncDisposable
         Assert.Equal("192.168.1.20", NetworkScope.Who(IPAddress.Parse("::ffff:192.168.1.20")));
     }
 
+    [Theory]
+    [InlineData("fe80::1c2b:3d4e:5f60:7a8b%4", "fe80::9a8b:7c6d:5e4f:3a2b%4")] // link-local: every device shares fe80::/64
+    [InlineData("fe80::1%4", "fe80::1%5")]                                      // the same address on another link
+    [InlineData("fd12:3456:789a:1::5", "fd12:3456:789a:1::6")]                      // unique-local, one home network
+    [InlineData("fd7a:115c:a1e0::1", "fd7a:115c:a1e0::2")]                          // Tailscale: one /48 for a whole tailnet
+    public void Neighbours_on_a_shared_local_prefix_are_counted_one_by_one(string one, string other)
+    {
+        // Otherwise one computer with a wrong key locks out everyone reaching the Mac by
+        // its .local name, or every other computer on the tailnet.
+        Assert.NotEqual(NetworkScope.Who(IPAddress.Parse(one)), NetworkScope.Who(IPAddress.Parse(other)));
+        Assert.Equal(NetworkScope.Who(IPAddress.Parse(one)), NetworkScope.Who(IPAddress.Parse(one)));
+    }
+
     [Fact]
     public void A_new_key_is_readable_and_never_the_same_twice()
     {
