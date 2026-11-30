@@ -195,6 +195,12 @@ The phone must be awake and on the same Wi-Fi as the computer. Its address chang
 it rejoins the network, so if sending stops working, check that first. In this mode
 nothing goes through anybody else's server — the numbers stay on your own network.
 
+**This route is for a trusted home network.** The app's address starts `http://`, so its
+username and password cross the Wi-Fi unprotected with every text. Yours Truly therefore
+only sends to a local address (`192.168.…`, `10.…`, `172.16`–`172.31`) or a Tailscale
+one (`100.…`), and refuses anything else. Do not use it on a guest, café or office
+Wi-Fi you do not trust.
+
 ## Part 4 · Making calls show *your* number
 
 By default a call from Yours Truly shows your Twilio number. You can make it show your real

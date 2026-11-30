@@ -521,7 +521,7 @@ public sealed partial class SetupViewModel : ObservableObject
         {
             _store.Save(Current);
             MarkSaved();
-            var sender = new EmailSender(new SmtpTransport(), Current.EmailAs);
+            var sender = MessageSenders.Email(Current);
             var check = await sender.TestAsync("");
             EmailOk = check.Ok;
             EmailStatus = check.Message;
@@ -541,16 +541,7 @@ public sealed partial class SetupViewModel : ObservableObject
         {
             _store.Save(Current);
             MarkSaved();
-            IMessageSender sender = TextVia switch
-            {
-                TextTransport.MacMessages => new MessagesTextSender(new AppleScriptRunner()),
-                TextTransport.AndroidGateway => new AndroidGatewayTextSender(new HttpClient(), Current.AndroidGateway),
-                TextTransport.MacRelay => new RelayTextSender(
-                    new HttpClient { Timeout = RelayTextSender.Patience }, Current.MacRelay),
-                TextTransport.BlueBubbles => new BlueBubblesTextSender(
-                    new HttpClient { Timeout = BlueBubblesTextSender.Patience }, Current.BlueBubbles),
-                _ => new TextSender(new TwilioGateway(Current.Twilio), Current.Twilio),
-            };
+            var sender = MessageSenders.Text(Current);
             var check = await sender.TestAsync(
                 TextVia == TextTransport.Twilio ? "" : TestNumber.Trim());
             if (TextVia == TextTransport.Twilio) TwilioOk = check.Ok;
@@ -571,7 +562,7 @@ public sealed partial class SetupViewModel : ObservableObject
         {
             _store.Save(Current);
             MarkSaved();
-            var sender = new VoiceSender(new TwilioGateway(Current.Twilio), Current.Twilio);
+            var sender = MessageSenders.Voice(Current);
             var check = await sender.TestAsync("");
             TwilioOk = check.Ok;
             CallStatus = check.Message;
@@ -684,8 +675,7 @@ public sealed partial class SetupViewModel : ObservableObject
         RelayStatus = "Sending you a test through this Mac\u2026";
         try
         {
-            var sender = new RelayTextSender(
-                new HttpClient { Timeout = RelayTextSender.Patience },
+            var sender = MessageSenders.Relay(
                 new MacRelaySettings { Address = $"http://localhost:{RelayProtocol.DefaultPort}", Key = RelayKey });
             var check = await sender.TestAsync(TestNumber.Trim());
             RelayStatus = check.Message;

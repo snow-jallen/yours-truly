@@ -88,10 +88,11 @@ public sealed class EmailSenderTests
     }
 
     [Fact]
-    public async Task A_rejected_certificate_says_what_the_connection_actually_complained_about()
+    public async Task A_rejected_certificate_says_so_without_quoting_the_connection()
     {
         // MailKit reports the real cause only in the innermost exception; the outer one
-        // says nothing but "an error occurred", which is what the user was being shown.
+        // says nothing but "an error occurred". The cause is named in plain words; its
+        // own wording is for the log.
         var handshake = new SslHandshakeException(
             "An error occurred while attempting to establish an SSL or TLS connection.",
             new System.Security.Authentication.AuthenticationException(
@@ -99,9 +100,47 @@ public sealed class EmailSenderTests
 
         var outcome = await Sender(new FakeSmtp(handshake)).SendAsync("verla@example.com", Message);
 
-        Assert.Contains("remote certificate was rejected", outcome.Error!, StringComparison.Ordinal);
+        Assert.Contains("certificate it was shown was rejected", outcome.Error!, StringComparison.Ordinal);
         Assert.Contains("antivirus", outcome.Error!, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("alternative port", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("RemoteCertificateValidationCallback", outcome.Error!, StringComparison.Ordinal);
+        Assert.True(outcome.StopsRoute);
+    }
+
+    [Fact]
+    public async Task A_refusal_nothing_here_recognises_does_not_quote_the_mail_server()
+    {
+        var smtp = new FakeSmtp(new SmtpCommandException(
+            SmtpErrorCode.MessageNotAccepted, (SmtpStatusCode)554, "5.7.1 Message rejected under policy XYZ-42"));
+
+        var outcome = await Sender(smtp).SendAsync("verity@example.com", Message);
+
+        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.Contains("refused the message to verity@example.com", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("5.7.1", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("XYZ-42", outcome.Error!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_failure_nothing_here_recognises_does_not_quote_the_exception()
+    {
+        var smtp = new FakeSmtp(new InvalidOperationException("Internal MailKit state 0x80131509"));
+
+        var outcome = await Sender(smtp).SendAsync("verity@example.com", Message);
+
+        Assert.Contains("does not recognise the reason", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("0x80131509", outcome.Error!, StringComparison.Ordinal);
+        Assert.False(outcome.StopsRoute);
+    }
+
+    [Fact]
+    public async Task A_wrong_password_stops_the_rest_of_the_email_going_the_same_way()
+    {
+        var smtp = new FakeSmtp(new AuthenticationException("535: 5.7.8 Username and Password not accepted"));
+
+        var outcome = await Sender(smtp).SendAsync("verity@example.com", Message);
+
+        Assert.True(outcome.StopsRoute);
     }
 
     [Fact]

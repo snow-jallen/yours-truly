@@ -254,7 +254,7 @@ public sealed partial class ImportViewModel : ObservableObject
                     Replan));
 
             Log.Record("import.read", Log.Details(
-                ("file", sheet.FileName), ("pages", sheet.PageCount), ("rows", sheet.Rows.Count),
+                ("file", Path.GetExtension(sheet.FileName)), ("pages", sheet.PageCount), ("rows", sheet.Rows.Count),
                 ("columns", sheet.Columns.Count), ("headings", sheet.HeadingsFound)));
 
             await ReplanAsync();

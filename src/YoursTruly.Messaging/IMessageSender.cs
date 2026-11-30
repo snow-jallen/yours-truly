@@ -13,6 +13,20 @@ public sealed record SendOutcome(SendStatus Status, string? ProviderMessageId, s
     public static SendOutcome Failed(string message) => new(SendStatus.Failed, null, message, null);
 
     public static SendOutcome Skipped(string why) => new(SendStatus.Skipped, null, why, null);
+
+    /// <summary>A failure that will happen to every message on this route until somebody
+    /// fixes something — a wrong password, a spent daily allowance, a route not set up —
+    /// so carrying on through the rest of the list would only fail again for each of
+    /// them.</summary>
+    public static SendOutcome Stopped(string message) => Failed(message) with { StopsRoute = true };
+
+    /// <summary>True when nothing else should be tried on this route until somebody
+    /// fixes what <see cref="Error"/> describes.</summary>
+    public bool StopsRoute { get; init; }
+
+    /// <summary>A fixed word for what kind of failure this was, for passing between
+    /// computers. Never shown: <see cref="Error"/> is the sentence for that.</summary>
+    public string? Reason { get; init; }
 }
 
 /// <summary>One message, in every form a channel might need.

@@ -9,6 +9,29 @@ namespace YoursTruly.Messaging.Twilio;
 /// nothing. Every one of these says what happened and what they can do about it.</summary>
 internal static class TwilioProblem
 {
+    /// <summary>The failure as an outcome: the sentence, and whether every other message
+    /// on this route would fail the same way. What Twilio said goes to the log, masked,
+    /// and nowhere else.</summary>
+    public static SendOutcome Outcome(Exception failure, string address, TwilioSettings settings)
+    {
+        YoursTruly.Core.Diagnostics.Log.Failure("twilio.send", failure,
+            failure is ApiException api ? YoursTruly.Core.Diagnostics.Log.Details(("code", api.Code)) : null);
+
+        var message = Explain(failure, address, settings);
+        return StopsEverything(failure) ? SendOutcome.Stopped(message) : SendOutcome.Failed(message);
+    }
+
+    /// <summary>The account, the sending number or the credit: nothing else will go out
+    /// until one of those is fixed. And no connection at all. A trial's refusal is not
+    /// one of them — it refuses only the numbers nobody has verified.</summary>
+    private static bool StopsEverything(Exception failure) => failure switch
+    {
+        ApiException api => api.Code is 20003 or 21606 or 21605
+            || api.Message.Contains("balance", StringComparison.OrdinalIgnoreCase),
+        SocketException or HttpRequestException or TimeoutException => true,
+        _ => false,
+    };
+
     public static string Explain(Exception failure, string address, TwilioSettings settings) => failure switch
     {
         ApiException api => ExplainApi(api, address, settings),
@@ -16,7 +39,7 @@ internal static class TwilioProblem
         SocketException or HttpRequestException or TimeoutException =>
             "Yours Truly could not reach Twilio. Check that this computer is connected to the internet, then try again.",
 
-        _ => $"Yours Truly could not reach {address}, and does not recognise the reason. Twilio said: {failure.Message}",
+        _ => $"Yours Truly could not reach {address}, and does not recognise the reason. Check your Twilio details on the Setup screen and try again; if it keeps happening, the activity log has the details for whoever is helping you.",
     };
 
     private static string ExplainApi(ApiException api, string address, TwilioSettings settings) => api.Code switch
@@ -55,7 +78,7 @@ internal static class TwilioProblem
 
         _ when IsATrialRestriction(api.Message) => TrialRestriction(address, settings),
 
-        _ => $"Twilio refused to reach {address}. It said: {api.Message}",
+        _ => $"Twilio refused to reach {address}. Check the number on this person's page and your Twilio console for anything it is waiting on, then try again; if it keeps happening, the activity log has the details for whoever is helping you.",
     };
 
     /// <summary>A trial account refusing an unverified number, whichever way Twilio has

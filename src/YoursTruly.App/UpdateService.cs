@@ -32,8 +32,8 @@ public sealed class UpdateService(string repositoryUrl) : IUpdates
     private UpdateManager? _manager;
     private UpdateInfo? _pending;
 
-    /// <summary>Where releases are published. The source repository is private, so this
-    /// points at whichever repository actually carries the release assets.</summary>
+    /// <summary>Where releases are published: the public repository's Releases page,
+    /// which carries the Velopack packages this checks for.</summary>
     public const string DefaultRepository = "https://github.com/snow-jallen/yours-truly";
 
     /// <summary>The running version the way the releases name it — 1.0.6, not the
@@ -103,15 +103,32 @@ public sealed class UpdateService(string repositoryUrl) : IUpdates
         catch (Exception e)
         {
             Log.Failure("update.download", e);
-            return new UpdateState($"The update could not be downloaded. {e.Message}");
+            return new UpdateState(
+                "The update could not be downloaded. Check this computer is online and has some free disk space, then try again.");
         }
     }
 
-    /// <summary>Restarts into the new version. Nothing is in flight at this point: the
-    /// directory is on disk and settings are saved as they are changed.</summary>
+    /// <summary>Asked before restarting: true while a send is under way. The caller
+    /// wires it to whatever knows — the Send screen — and until it does, nothing is
+    /// assumed to be running.</summary>
+    public Func<bool> IsSending { get; set; } = () => false;
+
+    /// <summary>Restarts into the new version — but not in the middle of a send.
+    /// Restarting then would stop it partway, with the people not yet reached left
+    /// unrecorded; each delivery already sent is written down before the next, so the
+    /// history would be honest, but the send would be cut short without anybody choosing
+    /// that. The list itself is on disk and settings are saved as they change, so
+    /// nothing else is lost.</summary>
+    /// <remarks>Does nothing while <see cref="IsSending"/> says a send is running.</remarks>
     public void ApplyAndRestart()
     {
         if (_pending is null) return;
+        if (IsSending())
+        {
+            Log.Record("update.deferred", Log.Details(("why", "sending")));
+            return;
+        }
+
         Log.Record("update.apply", Log.Details(("version", _pending.TargetFullRelease.Version.ToString())));
         Manager.ApplyUpdatesAndRestart(_pending);
     }

@@ -165,6 +165,37 @@ public sealed class ActivityLogTests : IDisposable
     }
 
     [Fact]
+    public void A_failure_says_where_in_our_own_code_it_happened()
+    {
+        var log = new JsonlActivityLog(_folder);
+        try
+        {
+            ThrowFromHere();
+        }
+        catch (InvalidOperationException e)
+        {
+            log.Failure("send.stopped", e);
+        }
+
+        var where = Lines(log)[^1].GetProperty("error")[0].GetProperty("where").GetString();
+        Assert.Contains(nameof(ThrowFromHere), where, StringComparison.Ordinal);
+    }
+
+    private static void ThrowFromHere() => throw new InvalidOperationException("boom");
+
+    [Fact]
+    public void A_path_in_a_logged_failure_does_not_carry_the_users_name()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (home.Length == 0) return;
+
+        var log = new JsonlActivityLog(_folder);
+        log.Failure("log.read", new IOException($"Could not find file '{Path.Combine(home, "Documents", "list.db")}'."));
+
+        Assert.DoesNotContain(home, File.ReadAllText(log.TodaysFile).Replace("\\\\", "\\"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_logged_failure_is_masked_like_everything_else()
     {
         var log = new JsonlActivityLog(_folder);

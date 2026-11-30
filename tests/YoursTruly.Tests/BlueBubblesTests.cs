@@ -243,6 +243,35 @@ public sealed class BlueBubblesTests
         Assert.Equal(expected, send.Request.RequestUri!.GetLeftPart(UriPartial.Path));
     }
 
+    [Theory]
+    [InlineData("http://abc.trycloudflare.com")]
+    [InlineData("http://203.0.113.9:1234")]
+    [InlineData("my-mac.example.com:1234")]
+    public async Task A_plain_http_address_on_the_internet_is_never_sent_the_password(string typed)
+    {
+        var mac = new StubMac();
+        var outcome = await Sender(mac, Configured with { ServerUrl = typed }).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.Contains("https://", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("correct horse", outcome.Error!, StringComparison.Ordinal);
+        Assert.True(outcome.StopsRoute);
+        Assert.Empty(mac.Received);
+    }
+
+    [Theory]
+    [InlineData("http://office-mac:1234")]
+    [InlineData("http://192.168.1.20:1234")]
+    [InlineData("http://100.84.1.5:1234")]
+    [InlineData("http://office-mac.local:1234")]
+    public async Task A_plain_http_address_on_your_own_network_or_tailnet_is_fine(string typed)
+    {
+        var mac = new StubMac();
+        var outcome = await Sender(mac, Configured with { ServerUrl = typed }).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Sent, outcome.Status);
+    }
+
     [Fact]
     public async Task A_mac_that_is_asleep_or_unreachable_says_what_to_check()
     {

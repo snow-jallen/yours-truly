@@ -26,12 +26,12 @@ public sealed class VoiceSender(ITwilioGateway gateway, TwilioSettings settings)
         string address, OutgoingMessage message, CancellationToken cancellation = default)
     {
         if (!settings.IsComplete)
-            return SendOutcome.Failed(
+            return SendOutcome.Stopped(
                 "Yours Truly has no Twilio account to call from yet. Add your Account SID, Auth Token and Twilio number on the Setup screen.");
 
         var twiml = TwimlFor(message);
         if (twiml is null)
-            return SendOutcome.Failed(
+            return SendOutcome.Stopped(
                 "There is nothing for this call to play. On the Send screen either record yourself reading the message, or switch on reading it aloud.");
 
         if (!PhoneNumbers.IsDiallable(address))
@@ -48,7 +48,7 @@ public sealed class VoiceSender(ITwilioGateway gateway, TwilioSettings settings)
         }
         catch (Exception failure)
         {
-            return SendOutcome.Failed(TwilioProblem.Explain(failure, address, settings));
+            return TwilioProblem.Outcome(failure, address, settings);
         }
     }
 
