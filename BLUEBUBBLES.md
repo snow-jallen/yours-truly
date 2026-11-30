@@ -139,10 +139,18 @@ the first row that fits:
 Whichever you chose, the address is on BlueBubbles' home screen, labelled **Server
 Address**, with a button to copy it.
 
-To check it from the computer running Yours Truly, open a web browser on that computer
-and go to the address with `/api/v1/ping?password=` and your password on the end, e.g.
-`http://office-mac:1234/api/v1/ping?password=your-password`. A page saying
-**"Ping received!"** means Yours Truly will be able to reach the Mac.
+**An `http://` address only works on your own network or Tailscale.** BlueBubbles takes
+its password as part of every request, and over plain `http://` anybody between you and
+the Mac could read it. So Yours Truly sends to an `http://` address only when it is a
+local or Tailscale one: a Tailscale name like `office-mac` or one ending `.ts.net`, a
+name ending `.local`, or a number starting `192.168.`, `10.`, `172.16`–`172.31` or `100.`.
+For anything else — a Cloudflare, Ngrok or Zrok address — use the `https://` address
+BlueBubbles shows.
+
+To check the address works, fill it in as in Part 5 and press **Text myself through my
+Mac**. That uses the password the safe way, and proves the whole route rather than just
+the connection. Do not type the password into a web browser's address bar: it ends up in
+the browser's history, and with an `http://` address it crosses the network readable.
 
 ---
 
@@ -199,6 +207,7 @@ Yours Truly says what happened in plain words. The ones you might meet:
 | …did not accept the password | Copy the **Server Password** from BlueBubbles' settings again, exactly. |
 | …stopped answering this computer for a few minutes | Too many wrong passwords. BlueBubbles locks this computer out briefly. Fix the password, wait five minutes, try again. |
 | That address reached something, but not BlueBubbles | The address is wrong, or the port is missing. It usually ends `:1234` on Tailscale or a LAN. |
+| That BlueBubbles address starts with http:// and is not on your own network… | Use the `https://` address BlueBubbles Server shows, or the Mac's Tailscale address (Part 4). |
 | Messages on your Mac would not send to… | That person has no iMessage and the text could not go either. Check the iPhone is on and online, and that Text Message Forwarding is still on for the Mac (Part 1, step 3). |
 | Your Mac took too long to answer… | The Mac may still have sent it. Look in Messages on the Mac before sending to that person again, so they do not get it twice. |
 | Your Mac would not send to… Open BlueBubbles Server… | Update BlueBubbles: on the Mac, open BlueBubbles, and it offers updates on its home screen. Or download the newest release again (Part 2). |
