@@ -147,7 +147,9 @@ public sealed class BroadcastServiceTests : IDisposable
         {
             await PersonAsync(db, "One"), await PersonAsync(db, "Two"), await PersonAsync(db, "Three"),
         };
-        var progress = new Progress<BroadcastProgress>(p => { if (p.Done == 2) stop.Cancel(); });
+        // Reported on the spot, not through Progress<T>: that posts to the thread pool,
+        // and under load the third send could finish before the stop arrived.
+        var progress = new StopAfter(2, stop);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => service.SendAsync("Dinner", "Friday", "Everyone (3)", people, progress, cancellation: stop.Token));
@@ -512,6 +514,14 @@ public sealed class BroadcastServiceTests : IDisposable
 
     /// <summary>Progress&lt;T&gt; posts to a synchronization context, so its reports can
     /// arrive after the send has returned. This one records them as they happen.</summary>
+    private sealed class StopAfter(int done, CancellationTokenSource stop) : IProgress<BroadcastProgress>
+    {
+        public void Report(BroadcastProgress value)
+        {
+            if (value.Done == done) stop.Cancel();
+        }
+    }
+
     private sealed class SynchronousProgress(List<BroadcastProgress> into) : IProgress<BroadcastProgress>
     {
         public void Report(BroadcastProgress value) => into.Add(value);

@@ -216,10 +216,10 @@ public sealed class ListOpeningTests : IDisposable
         Assert.Equal(made.TakeLast(AppDatabase.BackupsKept).Order(), left);
     }
 
-    [Fact]
+    [UnixOnlyFact("file modes are a Unix idea; Windows uses the profile's ACLs")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void A_list_and_its_backups_are_for_their_owner_only()
     {
-        if (OperatingSystem.IsWindows()) return;
 
         var path = In("team.db");
         AppDatabase.Prepare(path, DateTimeOffset.Now);

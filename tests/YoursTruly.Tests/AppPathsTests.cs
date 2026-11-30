@@ -77,10 +77,10 @@ public sealed class AppPathsTests : IDisposable
         Assert.False(Directory.Exists(old));
     }
 
-    [Fact]
+    [UnixOnlyFact("file modes are a Unix idea; Windows uses the profile's ACLs")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void The_log_is_for_its_owner_only()
     {
-        if (OperatingSystem.IsWindows()) return;
 
         var log = new JsonlActivityLog(_folder);
         log.Record("test");
