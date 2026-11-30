@@ -42,6 +42,55 @@ public sealed class DirectoryServiceTests : IDisposable
         new(last, first, $"{last}, {first}", 40, 3, 4, email, phone,
             phone is null ? null : "+1435555" + phone[^4..], false, []);
 
+    /// <summary>A fresh import leaves everybody with nothing chosen; the button asked
+    /// for chooses, for exactly the people given, and can be undone.</summary>
+    [Fact]
+    public async Task Channels_can_be_chosen_for_many_people_at_once_and_put_back()
+    {
+        using var db = Open();
+        await SeedAsync(db,
+            Person("Ashby", "Miriam", "m.ashby@example.com", "555-0111"),
+            Person("Brook", "Tobias", phone: "555-0122"),
+            Person("Cole", "Agnes"),
+            Person("Dane", "Rufus", "r.dane@example.com"));
+
+        var directory = new DirectoryService(db);
+        var everyone = await directory.RecipientsAsync();
+        Guid Id(string last) => everyone.Single(p => p.LastName == last).Id;
+        await directory.SetPreferredChannelsAsync(Id("Ashby"), ChannelSet.Of(Channel.Voice));
+
+        var chosen = await directory.SetChannelsAsync(
+            [Id("Ashby"), Id("Brook"), Id("Cole")], ChannelRule.EmailElseText);
+
+        Assert.Equal((1, 1, 1), (chosen.Email, chosen.Text, chosen.LeftAlone));
+        var after = (await directory.RecipientsAsync()).ToDictionary(p => p.LastName, p => p.PreferredChannels);
+        Assert.Equal(ChannelSet.Of(Channel.Email), after["Ashby"]);
+        Assert.Equal(ChannelSet.Of(Channel.Text), after["Brook"]);
+        Assert.True(after["Cole"].IsEmpty);        // nothing to use, so left alone
+        Assert.True(after["Dane"].IsEmpty);        // not one of the people given
+
+        await directory.RestoreChannelsAsync(chosen.Before);
+        var undone = (await directory.RecipientsAsync()).ToDictionary(p => p.LastName, p => p.PreferredChannels);
+        Assert.Equal(ChannelSet.Of(Channel.Voice), undone["Ashby"]);
+        Assert.True(undone["Brook"].IsEmpty);
+    }
+
+    /// <summary>The choice is the user's, so the next import leaves it alone.</summary>
+    [Fact]
+    public async Task Channels_chosen_in_bulk_survive_the_next_import()
+    {
+        using var db = Open();
+        var miriam = Person("Ashby", "Miriam", "m.ashby@example.com", "555-0111");
+        await SeedAsync(db, miriam);
+        var directory = new DirectoryService(db);
+        var id = Assert.Single(await directory.RecipientsAsync()).Id;
+
+        await directory.SetChannelsAsync([id], ChannelRule.TextOnly);
+        await SeedAsync(db, miriam);
+
+        Assert.Equal(ChannelSet.Of(Channel.Text), Assert.Single(await directory.RecipientsAsync()).PreferredChannels);
+    }
+
     [Fact]
     public async Task Reads_the_directory_as_people_a_message_can_be_sent_to()
     {

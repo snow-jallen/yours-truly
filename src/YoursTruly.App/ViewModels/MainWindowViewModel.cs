@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using YoursTruly.App.Sending;
 using YoursTruly.Core.Diagnostics;
 using YoursTruly.Core.Domain;
 using YoursTruly.Data;
@@ -27,6 +28,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private NoListViewModel _noList = null!;
     private HistoryViewModel _history = null!;
     private SetupViewModel _setup = null!;
+
+    /// <summary>The send that is running, if any. Held here rather than by the Send
+    /// screen, which is rebuilt whenever another list opens: there is one send at a time
+    /// and it outlives every screen.</summary>
+    public SendSession Session { get; }
+
+    /// <summary>Drafts, one per list, kept beside the settings.</summary>
+    private readonly DraftStore _drafts;
 
     [ObservableProperty] private object _current;
     [ObservableProperty] private string _senderLabel;
@@ -144,13 +153,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void RestartToUpdate() => _updates.ApplyAndRestart();
 
     public MainWindowViewModel(
-        AppServices services, IFilePicker picker, IClipboardWriter clipboard, IUpdates? updates = null)
+        AppServices services, IFilePicker picker, IClipboardWriter clipboard, IUpdates? updates = null,
+        SendSession? session = null)
     {
         _services = services;
         _picker = picker;
         _clipboard = clipboard;
         _updates = updates ?? new UpdateService(UpdateService.DefaultRepository);
         _store = new SettingsStore(services.SettingsPath);
+        _drafts = DraftStore.Beside(services.SettingsPath);
+
+        // An update restarts the app, which would cut a send off part way.
+        Session = session ?? new SendSession(services, _store);
+        if (_updates is UpdateService updater) updater.IsSending = () => Session.IsSending;
+        Session.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(SendSession.IsSending)) OnSendingChanged();
+            if (e.PropertyName is nameof(SendSession.Done) or nameof(SendSession.Total)) CloseQuestion = CloseQuestionFor();
+        };
 
         Build();
 
@@ -172,9 +192,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _import = new ImportViewModel(_services, _picker, _store, FinishedImporting, ShowPeopleAsync);
         _people = new PeopleViewModel(_services, ShowImportAsync);
         _groups = new GroupsViewModel(_services, SendToGroupAsync);
-        _send = new SendViewModel(_services, _store);
+        _send = new SendViewModel(_services, _store, session: Session, drafts: _drafts, showSent: ShowHistoryAsync);
         _changes = new ChangesViewModel(_services, _clipboard);
-        _history = new HistoryViewModel(_services, _clipboard, SendToMoreAsync);
+        _history = new HistoryViewModel(_services, _clipboard, SendToMoreAsync, TryAgainAsync);
         _noList = new NoListViewModel(
             import: ShowImportAsync,
             openExisting: OpenFromFileAsync,
@@ -200,6 +220,79 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Current = setup;
     }
 
+    // --- while a send is running ------------------------------------------------------
+
+    /// <summary>Why the list switcher and Import are not available just now.</summary>
+    public const string WaitForTheSend =
+        "Wait until the send has finished \u2014 or stop it on the Send screen \u2014 before opening another list or importing.";
+
+    /// <summary>False while a send is running, so another list cannot be opened under it.</summary>
+    public bool CanSwitchList => !Session.IsSending;
+
+    /// <summary>The tooltip on the list switcher: why it is greyed out, or nothing.</summary>
+    public string? SwitchListHint => Session.IsSending ? WaitForTheSend : null;
+
+    private void OnSendingChanged()
+    {
+        OnPropertyChanged(nameof(CanSwitchList));
+        OnPropertyChanged(nameof(SwitchListHint));
+        CloseQuestion = CloseQuestionFor();
+        if (!Session.IsSending)
+        {
+            AskingToClose = false;
+            if (ListStatus == WaitForTheSend) ListStatus = "";
+        }
+    }
+
+    /// <summary>The rail's "Sending 112 of 427…", from any screen: back to Send.</summary>
+    [RelayCommand]
+    private Task ReturnToSend() => Guarded(ShowSendAsync);
+
+    /// <summary>Set when the window was asked to close in the middle of a send, to ask
+    /// in the window whether to keep sending or stop.</summary>
+    [ObservableProperty] private bool _askingToClose;
+    [ObservableProperty] private string _closeQuestion = "";
+
+    /// <summary>Raised once the user has chosen to stop and close and the send has
+    /// written down where it got to. The window closes on it.</summary>
+    public event Action? CloseNow;
+
+    private string CloseQuestionFor()
+    {
+        if (!Session.IsSending) return "";
+        var left = Session.Left;
+        return $"Yours Truly is still sending ({Session.Done} of {Session.Total}). "
+             + (left == 1
+                 ? "If you close now, the last person won\u2019t get it."
+                 : $"If you close now, the other {left} won\u2019t get it.");
+    }
+
+    /// <summary>The window is closing. True means let it; false means a send is
+    /// running and the question has been put on screen instead.</summary>
+    public bool MayClose()
+    {
+        if (!Session.IsSending) return true;
+        CloseQuestion = CloseQuestionFor();
+        AskingToClose = true;
+        Log.Record("app.close-asked", Log.Details(("done", Session.Done), ("of", Session.Total)));
+        return false;
+    }
+
+    [RelayCommand]
+    private void KeepSending() => AskingToClose = false;
+
+    /// <summary>Stops the send, waits for it to write down who it did not get to — so
+    /// "Send to the rest" can finish it next time — and then closes.</summary>
+    [RelayCommand]
+    private async Task StopAndCloseAsync()
+    {
+        AskingToClose = false;
+        Session.Stop();
+        try { await Session.Finished; }
+        catch (Exception failure) { Log.Failure("app.close-stop", failure); }
+        CloseNow?.Invoke();
+    }
+
     // --- switching between lists -----------------------------------------------------
 
     /// <summary>The lists on the rail, and which of them is open. Re-read from the
@@ -223,20 +316,32 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>Opens another list. A file that cannot be opened leaves the one in front
     /// of the user exactly as it was, and says so — finding out afterwards would mean
     /// the app is already pointed at it.</summary>
-    private void Open(ListChoice chosen) => OpenPath(chosen.Path, chosen.Name);
+    private void Open(ListChoice chosen) => _ = Guarded(() => OpenPathAsync(chosen.Path, chosen.Name));
 
     /// <summary>Opens a list and rebuilds every screen around it. Remembers it too, so
-    /// it is one click away next time rather than another trip through a file picker.</summary>
-    public void OpenPath(string path, string name)
+    /// it is one click away next time rather than another trip through a file picker.
+    ///
+    /// Not while a send is running: the screens would be rebuilt around another list
+    /// while the send went on writing to this one.</summary>
+    public async Task OpenPathAsync(string path, string name)
     {
+        if (Session.IsSending)
+        {
+            ListStatus = WaitForTheSend;
+            RefreshLists();
+            return;
+        }
+
         try
         {
-            _services.SwitchTo(path);
+            await _services.SwitchToAsync(path);
         }
         catch (Exception failure)
         {
             Log.Failure("list.open", failure, Log.Details(("path", Redact.Path(path))));
-            ListStatus = $"“{name}” could not be opened, so nothing changed. {failure.Message}";
+            ListStatus = failure is ListOpenException
+                ? $"\u201c{name}\u201d could not be opened, so nothing changed. {failure.Message}"
+                : $"\u201c{name}\u201d could not be opened, so nothing changed. Check the file is still there and not open in another program, then try again.";
             _noList.Status = ListStatus;
             RefreshLists();
             return;
@@ -252,7 +357,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
         Build();
         RefreshLists();
         ListStatus = "";
-        _ = ShowPeopleAsync();
+        await ShowPeopleAsync();
+    }
+
+    /// <summary>Runs a screen change, putting a failure in place of the screen in plain
+    /// words rather than letting it go unobserved — what the rail's own handler does.</summary>
+    private async Task Guarded(Func<Task> open)
+    {
+        try
+        {
+            await open();
+        }
+        catch (Exception failure)
+        {
+            Log.Failure("screen.open", failure);
+            Current = new ScreenFailedViewModel(ScreenFailedViewModel.Plain);
+        }
     }
 
     /// <summary>Where the window opens. People is the right first screen: it is where
@@ -317,7 +437,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         if (_picker is not IDatabasePicker databases) return;
         if (await databases.PickExistingAsync() is not { } path) return;
-        OpenPath(path, SavedList.NameFor(path));
+        await OpenPathAsync(path, SavedList.NameFor(path));
     }
 
     /// <summary>Starts a list with nobody in it, for typing people in by hand.</summary>
@@ -325,13 +445,22 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         if (_picker is not IDatabasePicker databases) return;
         if (await databases.PickNewAsync() is not { } path) return;
-        OpenPath(path, SavedList.NameFor(path));
+        await OpenPathAsync(path, SavedList.NameFor(path));
     }
 
     /// <summary>Importing has a screen but no place on the rail: it is reached from the
     /// button on People, does its one job, and hands the user straight back.</summary>
     public async Task ShowImportAsync()
     {
+        if (Session.IsSending)
+        {
+            // An import changes the people a running send is going to. It can wait.
+            Log.Record("import.deferred", Log.Details(("why", "sending")));
+            await ShowPeopleAsync();
+            _people.EditStatus = WaitForTheSend;
+            return;
+        }
+
         Log.Record("screen.open", Log.Details(("screen", "import")));
         Current = _import;
         await _import.ChooseFileAsync();
@@ -344,12 +473,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
     /// <summary>An import has landed. Whatever list it went into is now the open one —
     /// including when that list did not exist a minute ago — and the user is put back
     /// on People looking at the result.</summary>
-    private void FinishedImporting(string path, string name)
+    private void FinishedImporting(string path, string name) => _ = Guarded(async () =>
     {
         var said = _import.Done;
-        OpenPath(path, name);
+        await OpenPathAsync(path, name);
         if (said.Length > 0) _people.EditStatus = said;
-    }
+    });
 
     public async Task ShowGroupsAsync()
     {
@@ -366,33 +495,28 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         // Reached from a button inside a screen rather than from the rail, so the rail's
         // guard against a screen failing to open does not cover it; this does the same.
-        try
+        await Guarded(async () =>
         {
             await ShowSendAsync();
             _send.FocusGroup(groupId);
-        }
-        catch (Exception failure)
-        {
-            Log.Failure("screen.open", failure);
-            Current = new ScreenFailedViewModel(failure.Message);
-        }
+        });
     }
 
-    /// <summary>From Sent Messages: Send, with that message filled in and everyone who
+    /// <summary>From Sent messages: Send, with that message filled in and everyone who
     /// already has it unticked.</summary>
-    public async Task SendToMoreAsync(Guid batchId)
+    public Task SendToMoreAsync(Guid batchId) => Guarded(async () =>
     {
-        try
-        {
-            await ShowSendAsync();
-            await _send.FollowUpAsync(batchId);
-        }
-        catch (Exception failure)
-        {
-            Log.Failure("screen.open", failure);
-            Current = new ScreenFailedViewModel(failure.Message);
-        }
-    }
+        await ShowSendAsync();
+        await _send.FollowUpAsync(batchId);
+    });
+
+    /// <summary>From Sent messages: Send, with that message filled in and only the
+    /// people it was for and did not reach ticked.</summary>
+    public Task TryAgainAsync(Guid batchId) => Guarded(async () =>
+    {
+        await ShowSendAsync();
+        await _send.FollowUpAsync(batchId, retry: true);
+    });
 
     public async Task ShowSendAsync()
     {
@@ -448,5 +572,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
 /// <summary>Shown when a screen cannot be opened, in place of the screen.</summary>
 public sealed class ScreenFailedViewModel(string message)
 {
+    /// <summary>What to say when nothing more useful is known. The exception's own words
+    /// go to the log, for whoever helps; on screen they would be a library talking.</summary>
+    public const string Plain =
+        "Something went wrong while opening it. If it keeps happening, copy the log from Setup and send it to whoever helps you.";
+
     public string Message { get; } = message;
 }
