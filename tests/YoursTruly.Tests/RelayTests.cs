@@ -130,8 +130,11 @@ public sealed class RelayTests : IAsyncDisposable
 
         var outcome = await Asker(mac, "WRONG-WRONG-WRONG-WRONG-WRONG").SendAsync("+14355550101", Message());
 
-        Assert.Equal(SendStatus.Failed, outcome.Status);
+        // The refusal cannot be signed with a key this computer holds, so all it can be
+        // taken as is a hint: it may have come from something pretending to be the Mac.
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
         Assert.Contains("did not accept the key", outcome.Error!, StringComparison.Ordinal);
+        Assert.Contains("couldn't be checked", outcome.Error!, StringComparison.Ordinal);
         Assert.True(outcome.StopsRoute);
         Assert.Empty(messages.Sent);
     }
@@ -534,7 +537,7 @@ public sealed class RelayTests : IAsyncDisposable
         var outcome = await new RelayTextSender(new HttpClient(new Recorder()),
             new MacRelaySettings { Address = "office-mac", Key = Key }).SendAsync("+14355550101", Message());
 
-        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
         Assert.Contains("could not prove it was your Mac", outcome.Error!, StringComparison.Ordinal);
     }
 
@@ -545,7 +548,7 @@ public sealed class RelayTests : IAsyncDisposable
         var outcome = await new RelayTextSender(new HttpClient(new Recorder(signature: forged)),
             new MacRelaySettings { Address = "office-mac", Key = Key }).SendAsync("+14355550101", Message());
 
-        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
         Assert.Contains("could not prove it was your Mac", outcome.Error!, StringComparison.Ordinal);
     }
 
@@ -557,6 +560,104 @@ public sealed class RelayTests : IAsyncDisposable
             new MacRelaySettings { Address = "office-mac", Key = Key }).SendAsync("+14355550101", Message());
 
         Assert.Contains("older Yours Truly", outcome.Error!, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, RelayReasons.Busy)]
+    [InlineData(HttpStatusCode.Unauthorized, RelayReasons.WrongKey)]
+    [InlineData(HttpStatusCode.TooManyRequests, RelayReasons.LockedOut)]
+    [InlineData(HttpStatusCode.Forbidden, RelayReasons.NotPrivate)]
+    [InlineData(HttpStatusCode.BadRequest, RelayReasons.BadRequest)]
+    public async Task An_unsigned_refusal_is_never_taken_as_nothing_sent(HttpStatusCode status, string reason)
+    {
+        // Something between here and the Mac could pass the request on, let the Mac send
+        // it, and answer with a refusal of its own. Only a signed answer says nothing went.
+        var outcome = await new RelayTextSender(new HttpClient(new Recorder(status, new RelayAnswer { Reason = reason }, signature: "00")),
+            new MacRelaySettings { Address = "office-mac", Key = Key }).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
+        Assert.Contains("The Mac's answer couldn't be checked", outcome.Error!, StringComparison.Ordinal);
+        Assert.Contains("+14355550101 may or may not have gone", outcome.Error!, StringComparison.Ordinal);
+        Assert.Contains("Look in Messages on the Mac", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("nothing was sent", outcome.Error!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task A_signed_replay_refusal_does_not_claim_nothing_went()
+    {
+        // The Mac had already seen this request, so the first copy of it may have sent the text.
+        var outcome = await new RelayTextSender(new HttpClient(new SignedAnswer(HttpStatusCode.Unauthorized, new RelayAnswer { Reason = RelayReasons.Replay })),
+            new MacRelaySettings { Address = "office-mac", Key = Key }).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
+        Assert.DoesNotContain("sent nothing", outcome.Error!, StringComparison.Ordinal);
+        Assert.Contains("Look in Messages on the Mac", outcome.Error!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_signed_busy_answer_is_believed_to_mean_nothing_went()
+    {
+        var outcome = await new RelayTextSender(new HttpClient(new SignedAnswer(HttpStatusCode.ServiceUnavailable, new RelayAnswer { Reason = RelayReasons.Busy })),
+            new MacRelaySettings { Address = "office-mac", Key = Key }).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.Contains("nothing was sent", outcome.Error!, StringComparison.Ordinal);
+    }
+
+    /// <summary>Answers the way the Mac does once it has accepted a request: signed with
+    /// the key, over the request's own one-time number.</summary>
+    private sealed class SignedAnswer(HttpStatusCode status, RelayAnswer answer) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var nonce = request.Headers.GetValues(RelaySignature.NonceHeader).Single();
+            var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(answer);
+            var time = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var response = new HttpResponseMessage(status) { Content = new ByteArrayContent(bytes) };
+            response.Headers.Add(RelaySignature.TimeHeader, time.ToString(CultureInfo.InvariantCulture));
+            response.Headers.Add(RelaySignature.SignatureHeader, RelaySignature.ForAnswer(Key, (int)status, time, nonce, bytes));
+            return Task.FromResult(response);
+        }
+    }
+
+    [Fact]
+    public async Task The_mac_signs_no_answer_to_a_request_whose_signature_it_did_not_accept()
+    {
+        var mac = Mac(new StubMessages());
+        using var http = new HttpClient();
+
+        // A wrong key, and a right one tampered with: both carry a one-time number that a
+        // man in the middle would like a signed refusal for.
+        var wrong = SignedText(mac, key: "WRONG-WRONG-WRONG-WRONG-WRONG");
+        var tampered = SignedText(mac);
+        tampered.Content = new StringContent("""{"to":"+14355550199","text":"Something else"}""", Encoding.UTF8, "application/json");
+
+        foreach (var request in new[] { wrong, tampered })
+        {
+            using var response = await http.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.False(response.Headers.Contains(RelaySignature.SignatureHeader));
+        }
+
+        // Locked out now, and that refusal comes before the signature is checked too.
+        for (var i = 0; i < RelayServer.WrongKeysAllowed; i++)
+            (await http.SendAsync(SignedText(mac, key: "WRONG"))).Dispose();
+        using var locked = await http.SendAsync(SignedText(mac));
+        Assert.Equal(HttpStatusCode.TooManyRequests, locked.StatusCode);
+        Assert.False(locked.Headers.Contains(RelaySignature.SignatureHeader));
+    }
+
+    [Fact]
+    public async Task The_mac_signs_its_answer_to_a_request_it_did_accept()
+    {
+        var mac = Mac(new StubMessages());
+        using var http = new HttpClient();
+
+        using var sent = await http.SendAsync(SignedText(mac));
+        using var skewed = await http.SendAsync(SignedText(mac, at: DateTimeOffset.UtcNow.AddMinutes(10)));
+
+        Assert.True(sent.Headers.Contains(RelaySignature.SignatureHeader));
+        Assert.True(skewed.Headers.Contains(RelaySignature.SignatureHeader));
     }
 
     // --- what cannot lock anybody out -------------------------------------------------
