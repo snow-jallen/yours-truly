@@ -79,6 +79,123 @@ public sealed class NormalizerTests
         Assert.Equal((month, day), Normalizer.ParseBirthday(printed));
     }
 
+    [Theory]
+    [InlineData("Jan 17", 1, 17)]
+    [InlineData("January 17, 1980", 1, 17)]
+    [InlineData("Sept 3", 9, 3)]
+    [InlineData("17th of January", 1, 17)]
+    [InlineData("1980-01-17", 1, 17)]
+    [InlineData("17.01.1980", 1, 17)]
+    [InlineData("17/01/1980", 1, 17)]
+    [InlineData("29 Feb", 2, 29)]
+    [InlineData("29 Feb 1980", 2, 29)]
+    public void Reads_the_other_ways_a_birthday_gets_written(string printed, int month, int day)
+    {
+        Assert.Equal((month, day), Normalizer.ParseBirthday(printed));
+    }
+
+    [Theory]
+    [InlineData("30 Feb")]
+    [InlineData("31/04")]
+    [InlineData("29 Feb 1981")]
+    [InlineData("13/13/1980")]
+    [InlineData("spring")]
+    public void A_day_the_month_does_not_have_is_not_a_birthday(string printed)
+    {
+        Assert.Equal((null, null), Normalizer.ParseBirthday(printed));
+    }
+
+    [Fact]
+    public void Which_way_round_a_numeric_date_is_comes_from_the_whole_column()
+    {
+        // 03/04 alone is March to the United States. In a column that also holds 17/01
+        // it is the third of April.
+        Assert.True(Normalizer.DayFirst(["03/04/1980", "17/01/1975", ""]));
+        Assert.False(Normalizer.DayFirst(["03/04/1980", "01/17/1975"]));
+        Assert.False(Normalizer.DayFirst(["03/04/1980"]));
+
+        var sheet = new ContactSheet(["Name", "Email", "Birthday"],
+        [
+            new SheetRow(["Marchbank, Imogen", "i@example.com", "03/04/1980"], 1),
+            new SheetRow(["Quilley, Barnaby", "b@example.com", "17/01/1975"], 1),
+        ], 1, "d.pdf", new string('a', 64));
+        var mapping = new ImportMapping([
+            new(0, "Name", ImportField.Name), new(1, "Email", ImportField.Email),
+            new(2, "Birthday", ImportField.Birthday)]);
+
+        var imogen = Normalizer.Normalize(sheet, mapping)[0];
+        Assert.Equal((4, 3), (imogen.BirthMonth, imogen.BirthDay));
+    }
+
+    [Theory]
+    [InlineData("42", 42)]
+    [InlineData("42 yrs", 42)]
+    [InlineData("42 years old", 42)]
+    [InlineData(" 7 ", 7)]
+    public void Reads_an_age(string printed, int age)
+    {
+        Assert.Equal(age, Normalizer.ParseAge(printed));
+    }
+
+    [Theory]
+    [InlineData("about forty")]
+    [InlineData("-3")]
+    [InlineData("400")]
+    public void An_age_it_cannot_read_is_nothing(string printed)
+    {
+        Assert.Null(Normalizer.ParseAge(printed));
+    }
+
+    [Theory]
+    [InlineData("N/A")]
+    [InlineData("-")]
+    [InlineData("none")]
+    [InlineData("someone at example dot com")]
+    [InlineData("someone@")]
+    [InlineData("a..b@example.com")]
+    public void Something_that_is_not_an_address_is_not_one(string printed)
+    {
+        Assert.Empty(Normalizer.ParseEmails(printed));
+    }
+
+    [Fact]
+    public void A_cell_holding_two_addresses_gives_the_first_and_counts_the_rest()
+    {
+        Assert.Equal(["a@example.com", "b@example.org"], Normalizer.ParseEmails("a@example.com; b@example.org"));
+        Assert.Equal(["Mixed.Case+tag@Example.com"], Normalizer.ParseEmails("<Mixed.Case+tag@Example.com>"));
+    }
+
+    [Fact]
+    public void An_unreadable_cell_is_told_apart_from_a_blank_one()
+    {
+        var sheet = new ContactSheet(["Name", "Email", "Phone", "Age", "Birthday"],
+        [
+            new SheetRow(["Marchbank, Imogen", "N/A", "call the house", "about forty", "spring"], 1),
+            new SheetRow(["Quilley, Barnaby", "", "", "", ""], 1),
+            new SheetRow(["Winslade, Verity", "v@example.com, w@example.com", "", "", ""], 1),
+        ], 1, "u.pdf", new string('a', 64));
+        var mapping = new ImportMapping([
+            new(0, "Name", ImportField.Name), new(1, "Email", ImportField.Email),
+            new(2, "Phone", ImportField.Phone), new(3, "Age", ImportField.Age),
+            new(4, "Birthday", ImportField.Birthday)]);
+
+        var people = Normalizer.Normalize(sheet, mapping);
+
+        Assert.Equal(
+            [ImportField.Email, ImportField.Phone, ImportField.Age, ImportField.Birthday],
+            people[0].Unreadable.Order());
+        Assert.Null(people[0].Email);
+        Assert.Empty(people[1].Unreadable);
+        Assert.True(people[1].Said(ImportField.Email));
+        Assert.Equal("v@example.com", people[2].Email);
+        Assert.Equal(1, people[2].OtherEmails);
+
+        var plan = ImportPlanner.Plan(people, [], mapping);
+        Assert.Equal(1, plan.Unreadable[ImportField.Email]);
+        Assert.Equal(1, plan.Unreadable[ImportField.Birthday]);
+        Assert.Equal(1, plan.SeveralEmails);
+    }
+
     // ---- names, which most files do not write surname-first ------------------------
 
     private static ContactSheet Sheet(params string[] names) =>

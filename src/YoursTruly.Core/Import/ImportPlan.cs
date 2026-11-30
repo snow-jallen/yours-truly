@@ -41,4 +41,15 @@ public sealed record ImportPlan(
     /// any of the lists above. Almost always a sign the file was read wrongly rather
     /// than a sign about the file — see <see cref="Normalizer.Unnamed"/>.</summary>
     public int Unnamed { get; init; }
+
+    /// <summary>How many people had a cell in each column that held something but could
+    /// not be read — "N/A" as an e-mail, "spring" as a birthday. Those cells are left
+    /// alone rather than clearing what is on record; this is how many to say so about.
+    /// A field absent from the dictionary had none.</summary>
+    public IReadOnlyDictionary<ImportField, int> Unreadable { get; init; } =
+        new Dictionary<ImportField, int>();
+
+    /// <summary>How many people's e-mail cell held more than one address. The first is
+    /// used; the screen should say how many had others.</summary>
+    public int SeveralEmails { get; init; }
 }

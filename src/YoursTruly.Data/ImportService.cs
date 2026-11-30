@@ -20,11 +20,12 @@ public sealed class ImportService(AppDbContext db)
         string? areaCode = null,
         CancellationToken cancellation = default)
     {
-        var incoming = Normalizer.Normalize(sheet, mapping, areaCode);
+        var everybody = Normalizer.Everybody(sheet, mapping, areaCode);
+        var incoming = everybody.Where(p => p.IsNamed).ToList();
         var existing = await DirectoryService.ExistingPeople(db).ToListAsync(cancellation);
         return ImportPlanner.Plan(incoming, existing, mapping, deactivateMissing) with
         {
-            Unnamed = Normalizer.Unnamed(sheet, mapping, areaCode),
+            Unnamed = Normalizer.Unnamed(everybody),
         };
     }
 
@@ -141,15 +142,18 @@ public sealed class ImportService(AppDbContext db)
     private static void ApplyFields(
         Person person, NormalizedPerson incoming, ImportMapping mapping, DateOnly today)
     {
+        // A cell that held something unreadable has said nothing either.
+        bool Owns(ImportField field) => mapping.Carries(field) && incoming.Said(field);
+
         person.DisplayName = incoming.DisplayName;
-        if (mapping.Carries(ImportField.Age)) person.Age = incoming.Age;
-        if (mapping.Carries(ImportField.Birthday))
+        if (Owns(ImportField.Age)) person.Age = incoming.Age;
+        if (Owns(ImportField.Birthday))
         {
             person.BirthMonth = incoming.BirthMonth;
             person.BirthDay = incoming.BirthDay;
         }
-        if (mapping.Carries(ImportField.Email)) person.ImportedEmail = incoming.Email;
-        if (mapping.Carries(ImportField.Phone)) person.ImportedPhone = incoming.PhoneRaw;
+        if (Owns(ImportField.Email)) person.ImportedEmail = incoming.Email;
+        if (Owns(ImportField.Phone)) person.ImportedPhone = incoming.PhoneRaw;
 
         person.LastSeenOn = today;
         person.UpdatedAt = DateTimeOffset.UtcNow;
@@ -164,9 +168,9 @@ public sealed class ImportService(AppDbContext db)
     private static void SyncContact(
         Person person, NormalizedPerson incoming, ImportMapping mapping, DateOnly today)
     {
-        if (mapping.Carries(ImportField.Email))
+        if (mapping.Carries(ImportField.Email) && incoming.Said(ImportField.Email))
             Upsert(person, ContactKind.Email, incoming.Email, Normalize(incoming.Email), false, today);
-        if (mapping.Carries(ImportField.Phone))
+        if (mapping.Carries(ImportField.Phone) && incoming.Said(ImportField.Phone))
             Upsert(person, ContactKind.Phone, incoming.PhoneRaw, incoming.PhoneE164,
                 incoming.AreaCodeAssumed, today);
     }

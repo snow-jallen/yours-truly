@@ -214,6 +214,25 @@ public sealed class ImportServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task A_cell_nobody_could_read_leaves_the_address_on_record_in_use()
+    {
+        using var db = Open();
+        await ImportAsync(db, [Person("Quilley", "Barnaby", "old@example.com", "555-0127")], Today);
+
+        var unreadable = Person("Quilley", "Barnaby", phone: "call the house") with
+        {
+            PhoneE164 = null,
+            Unreadable = new HashSet<ImportField> { ImportField.Email, ImportField.Phone },
+        };
+        await ImportAsync(db, [unreadable], Later);
+
+        var barnaby = await RecipientAsync(db);
+        Assert.Equal("old@example.com", barnaby.Email);
+        Assert.Equal("+14355550127", barnaby.Phone);
+        Assert.Equal("555-0127", (await db.People.SingleAsync()).ImportedPhone);
+    }
+
+    [Fact]
     public async Task An_address_typed_in_by_hand_still_wins_over_a_new_one_in_the_file()
     {
         using var db = Open();

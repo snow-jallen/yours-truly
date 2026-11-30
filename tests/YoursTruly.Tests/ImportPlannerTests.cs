@@ -56,6 +56,23 @@ public sealed class ImportPlannerTests
     }
 
     [Fact]
+    public void A_cell_nobody_could_read_does_not_clear_what_is_on_record()
+    {
+        var existing = Existing("Ashby", "Miriam", email: "m@example.com", age: 86);
+        var incoming = Incoming("Ashby", "Miriam", age: null) with
+        {
+            BirthMonth = null, BirthDay = null,
+            Unreadable = new HashSet<ImportField> { ImportField.Email, ImportField.Birthday, ImportField.Age },
+        };
+
+        var plan = ImportPlanner.Plan([incoming], [existing], Everything);
+
+        Assert.Empty(plan.Updated);
+        Assert.Equal(1, plan.Unchanged);
+        Assert.Equal(1, plan.Unreadable[ImportField.Birthday]);
+    }
+
+    [Fact]
     public void A_file_still_updates_the_fields_it_does_carry()
     {
         var existing = Existing("Ashby", "Miriam", age: 86, phone: "(435) 555-0142");

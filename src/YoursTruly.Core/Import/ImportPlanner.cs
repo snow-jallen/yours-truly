@@ -61,7 +61,14 @@ public static class ImportPlanner
             .OrderBy(g => g, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        return new ImportPlan(added, updated, deactivated, reactivated, unchanged, groups);
+        return new ImportPlan(added, updated, deactivated, reactivated, unchanged, groups)
+        {
+            Unreadable = incoming
+                .SelectMany(p => p.Unreadable.Where(mapping.Carries))
+                .GroupBy(f => f)
+                .ToDictionary(g => g.Key, g => g.Count()),
+            SeveralEmails = mapping.Carries(ImportField.Email) ? incoming.Count(p => p.OtherEmails > 0) : 0,
+        };
     }
 
     private static bool SameName(ExistingPerson e, NormalizedPerson p) =>
@@ -79,7 +86,8 @@ public static class ImportPlanner
         var changes = new List<FieldChange>();
         void Compare(ImportField field, string name, string? from, string? to)
         {
-            if (!mapping.Carries(field)) return;
+            // A file with no such column, or a cell nobody could read, has said nothing.
+            if (!mapping.Carries(field) || !p.Said(field)) return;
             if (!string.Equals(from ?? "", to ?? "", StringComparison.OrdinalIgnoreCase))
                 changes.Add(new FieldChange(name, from, to));
         }
