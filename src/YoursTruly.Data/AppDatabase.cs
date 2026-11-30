@@ -10,6 +10,9 @@ namespace YoursTruly.Data;
 /// as it is.</summary>
 public sealed class ListOpenException(string message, Exception? inner = null) : Exception(message, inner);
 
+/// <summary>A backup that will not be put back, with a message written to be shown.</summary>
+public sealed class RestoreRefusedException(string message) : Exception(message);
+
 /// <summary>What opening a list did on the way: whether it had to bring an older list
 /// up to date, and if so where the copy taken first went.</summary>
 public sealed record PreparedList(string Path, string? BackupBeforeUpgrade);
@@ -223,7 +226,12 @@ public static class AppDatabase
         var folder = BackupFolder(path);
         var stamp = now.ToLocalTime().ToString("yyyyMMdd-HHmmss");
         var name = Path.GetFileNameWithoutExtension(path);
+        // Two in the same second — an import, then another straight after — must not
+        // share a name: the second would delete the first, which is the one an undo of
+        // the first import needs.
         var destination = Path.Combine(folder, $"{name}-{stamp}.db");
+        for (var n = 2; File.Exists(destination); n++)
+            destination = Path.Combine(folder, $"{name}-{stamp}-{n}.db");
         Copy(path, destination);
         Prune(folder, name);
         return destination;
@@ -247,7 +255,12 @@ public static class AppDatabase
 
     /// <summary>Puts a list back exactly as a backup of it was — every person, group and
     /// message — for undoing an import. Copied through SQLite, page for page, so it is
-    /// the backup's contents and nothing of what was there before.</summary>
+    /// the backup's contents and nothing of what was there before.
+    ///
+    /// Refused with <see cref="RestoreRefusedException"/> when anything has been sent
+    /// from the list since the backup was taken. Each delivery is written down so that
+    /// an interrupted send leaves an honest record, and the quota bar counts those
+    /// records; putting back a copy from before them would quietly erase both.</summary>
     public static void RestoreFrom(string backup, string path)
     {
         using (var source = new SqliteConnection(ConnectionString(backup, readOnly: true)))
@@ -255,16 +268,43 @@ public static class AppDatabase
         {
             source.Open();
             target.Open();
+            if (SentSince(source, target)) throw new RestoreRefusedException(SentSinceBackup);
             source.BackupDatabase(target);
         }
         OwnerOnly.Database(path);
     }
 
+    public const string SentSinceBackup =
+        "Messages have been sent since this import, so undoing it would erase their record.";
+
+    /// <summary>Whether the list holds a message, or a delivery in a state, that the
+    /// backup does not — a send since, or one carried on since.</summary>
+    private static bool SentSince(SqliteConnection backup, SqliteConnection list)
+    {
+        static HashSet<string> Rows(SqliteConnection connection, string sql)
+        {
+            var rows = new HashSet<string>(StringComparer.Ordinal);
+            using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) rows.Add(reader.GetString(0));
+            return rows;
+        }
+
+        const string batches = "SELECT CAST(Id AS TEXT) FROM MessageBatches;";
+        const string deliveries = "SELECT CAST(Id AS TEXT) || '|' || CAST(Status AS TEXT) FROM MessageDeliveries;";
+        return !Rows(list, batches).IsSubsetOf(Rows(backup, batches))
+               || !Rows(list, deliveries).IsSubsetOf(Rows(backup, deliveries));
+    }
+
     private static void Prune(string folder, string name)
     {
-        var stamped = Directory.EnumerateFiles(folder, $"{name}-????????-??????.db")
-            .Where(f => IsStamp(Path.GetFileNameWithoutExtension(f)[(name.Length + 1)..]))
-            .OrderByDescending(f => f, StringComparer.Ordinal)
+        var stamped = Directory.EnumerateFiles(folder, $"{name}-????????-??????*.db")
+            .Select(f => (File: f, Stamp: Stamp(Path.GetFileNameWithoutExtension(f)[(name.Length + 1)..])))
+            .Where(f => f.Stamp is not null)
+            .OrderByDescending(f => f.Stamp!.Value.Time, StringComparer.Ordinal)
+            .ThenByDescending(f => f.Stamp!.Value.Count)
+            .Select(f => f.File)
             .Skip(BackupsKept);
         foreach (var old in stamped)
         {
@@ -273,8 +313,16 @@ public static class AppDatabase
         }
     }
 
-    private static bool IsStamp(string s) =>
-        s.Length == 15 && s[8] == '-' && s.Remove(8, 1).All(char.IsAsciiDigit);
+    /// <summary>"20261001-090000", or "20261001-090000-2" for the second that second.</summary>
+    private static (string Time, int Count)? Stamp(string s)
+    {
+        if (s.Length < 15 || s[8] != '-' || !s[..15].Remove(8, 1).All(char.IsAsciiDigit)) return null;
+        if (s.Length == 15) return (s, 1);
+        return s[15] == '-' && int.TryParse(s[16..], System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture, out var n)
+            ? (s[..15], n)
+            : null;
+    }
 
     /// <summary>A list to plan an import against without changing anything on disk.
     ///

@@ -237,6 +237,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(CanSwitchList));
         OnPropertyChanged(nameof(SwitchListHint));
+        // A send writes into the list, so the import before it can no longer be undone
+        // without erasing that.
+        if (Session.IsSending) _services.LastImport = null;
         _people.Sending = _setup.Sending = Session.IsSending;
         CloseQuestion = CloseQuestionFor();
         if (!Session.IsSending)

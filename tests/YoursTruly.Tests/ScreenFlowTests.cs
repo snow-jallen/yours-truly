@@ -173,6 +173,60 @@ public sealed class ScreenFlowTests : IDisposable
             Assert.Contains("back exactly as it was", people.EditStatus, StringComparison.Ordinal);
         });
 
+    /// <summary>Undoing an import puts back the whole list, and a send made after it is
+    /// part of the list: the record of who was sent what, and the floor under the
+    /// Gmail quota. So once anything has been sent, the import stays.</summary>
+    [Fact]
+    public Task An_import_is_not_undone_over_messages_sent_since() =>
+        Headless(async () =>
+        {
+            var (services, store) = Start();
+            await SeedTenAsync(services);
+            var import = await RosterAsync(services, store);
+            import.LeaveThemAloneCommand.Execute(null);
+            await import.ApplyCommand.ExecuteAsync(null);
+
+            await using (var db = services.Db())
+            {
+                db.MessageBatches.Add(new Data.Entities.MessageBatch { Body = "Practice moved", AudienceDescription = "Everyone (13)" });
+                await db.SaveChangesAsync();
+            }
+
+            var people = new PeopleViewModel(services);
+            await people.LoadAsync();
+            Assert.True(people.CanUndoImport);
+            await people.UndoImportCommand.ExecuteAsync(null);
+
+            Assert.Equal(13, people.Rows.Count);
+            Assert.Contains("Messages have been sent since this import", people.Problem, StringComparison.Ordinal);
+            Assert.False(people.CanUndoImport);
+            await using var after = services.Db();
+            Assert.Single(await after.MessageBatches.ToListAsync());
+        });
+
+    /// <summary>While a send runs it is writing to the list; putting the list back
+    /// under it would lose what it writes.</summary>
+    [Fact]
+    public Task An_import_cannot_be_undone_while_a_send_runs() =>
+        Headless(async () =>
+        {
+            var (services, store) = Start();
+            await SeedTenAsync(services);
+            var import = await RosterAsync(services, store);
+            import.LeaveThemAloneCommand.Execute(null);
+            await import.ApplyCommand.ExecuteAsync(null);
+
+            var people = new PeopleViewModel(services);
+            await people.LoadAsync();
+            Assert.True(people.CanUndoImport);
+
+            people.Sending = true;
+            Assert.False(people.CanUndoImport);
+            await people.UndoImportCommand.ExecuteAsync(null);
+
+            Assert.Equal(13, people.Rows.Count);
+        });
+
     [Fact]
     public Task The_new_list_dialog_suggests_the_imported_files_name() =>
         Headless(() =>
