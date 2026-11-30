@@ -46,6 +46,17 @@ public sealed class AudienceTests
         Assert.Equal(["Émond", "Ford", "Zimmer"], Names(Audience.Select(people)));
     }
 
+    /// <summary>Pressing NAME a second time turns the list round. It did not: every name
+    /// had the same sort key, so reversing them changed nothing while the heading's
+    /// arrow said it had.</summary>
+    [Fact]
+    public void Sorting_by_name_twice_turns_the_list_round()
+    {
+        var people = new[] { Person("Zimmer", "Ann"), Person("Émond", "Luc"), Person("Ford", "Ed") };
+        Assert.Equal(["Zimmer", "Ford", "Émond"],
+            Names(Audience.Select(people, sort: AudienceSort.ByName.Reversed())));
+    }
+
     [Theory]
     [InlineData("O'Brien", "O’Brien")]
     [InlineData("Zoë", "Zoe")]

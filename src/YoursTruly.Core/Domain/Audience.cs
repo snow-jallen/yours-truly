@@ -34,6 +34,18 @@ public static class Audience
     public static IReadOnlyList<Recipient> Sort(IEnumerable<Recipient> people, AudienceSort sort)
     {
         var all = people.ToList();
+
+        // By name, the name is the whole of the order, so turning it round means turning
+        // the names round. Every name has the same key, and reversing a list of equal
+        // keys used to leave it exactly as it was — the heading's arrow flipped and the
+        // list did not.
+        if (sort.Key == AudienceSortKey.Name)
+        {
+            var alphabetical = ByName(all.OrderBy(_ => 0)).ToList();
+            if (sort.Descending) alphabetical.Reverse();
+            return alphabetical;
+        }
+
         var known = all.Where(p => KeyOf(p, sort.Key) is not null);
         var unknown = ByName(all.Where(p => KeyOf(p, sort.Key) is null).OrderBy(_ => 0));
 
