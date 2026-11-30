@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using UglyToad.PdfPig;
@@ -60,8 +61,9 @@ public static class ContactSheetReader
         var pageCount = document.NumberOfPages;
         if (pageCount > MostPages)
             throw new ImportException(
-                $"'{fileName}' has {pageCount:N0} pages, which is more than Yours Truly can read " +
-                $"({MostPages:N0}). If it is a list of people, try exporting it in smaller parts.");
+                string.Create(CultureInfo.InvariantCulture,
+                    $"'{fileName}' has {pageCount:N0} pages, which is more than Yours Truly can read " +
+                    $"({MostPages:N0}). If it is a list of people, try exporting it in smaller parts."));
 
         var pages = new List<IReadOnlyList<TextLine>>();
         for (var number = 1; number <= pageCount; number++)
