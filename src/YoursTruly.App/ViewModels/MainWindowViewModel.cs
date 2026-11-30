@@ -156,8 +156,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         _senderLabel = Label(_store.Load().Signature);
         _current = _services.HasList ? _people : _noList;
+        _noList.Status = _services.OpenProblem ?? "";
         RefreshLists();
     }
+
+    /// <summary>Puts a failure nothing else caught in place of the screen, in words,
+    /// rather than letting it close the window. The app-wide handler calls this; the
+    /// message has already been logged.</summary>
+    public void ShowFailure(string message) => Current = new ScreenFailedViewModel(message);
 
     /// <summary>Every screen holds a view of one list, so opening another means
     /// building them again rather than asking each to notice.</summary>

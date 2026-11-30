@@ -24,7 +24,9 @@ public sealed class JsonlActivityLog : IActivityLog
     public JsonlActivityLog(string folder, int keepDays = 30)
     {
         _folder = folder;
-        Directory.CreateDirectory(folder);
+        // Owner-only, folder and files: the log is careful about what it says, but it
+        // is still a record of what was done with somebody's directory.
+        OwnerOnly.Folder(folder);
         Tidy(keepDays);
         Record("session.start", Log.Details(
             ("version", Version),
@@ -66,6 +68,12 @@ public sealed class JsonlActivityLog : IActivityLog
 
             lock (_gate)
             {
+                var file = TodaysFile;
+                if (!File.Exists(file))
+                {
+                    try { using var _ = new FileStream(file, OwnerOnly.NewFile(FileMode.CreateNew)); }
+                    catch (IOException) { /* made in the meantime; append to it */ }
+                }
                 File.AppendAllText(TodaysFile, JsonSerializer.Serialize(line, Compact) + Environment.NewLine,
                     Encoding.UTF8);
             }
