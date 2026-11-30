@@ -206,4 +206,14 @@ public sealed class ImportMappingTests
         Assert.Equal(ImportField.Ignore, without.Columns[2].Field);
         Assert.False(without.Carries(ImportField.Age));
     }
+
+    [Fact]
+    public void Two_columns_claiming_one_field_keep_the_likelier()
+    {
+        var mapping = ImportMapping.Guess(Sheet("Name", "Home Phone", "Mobile", "Email"));
+
+        Assert.Equal(ImportField.Ignore, mapping.Columns[1].Field);
+        Assert.Equal(ImportField.Phone, mapping.Columns[2].Field);
+        Assert.Null(mapping.Problem);
+    }
 }

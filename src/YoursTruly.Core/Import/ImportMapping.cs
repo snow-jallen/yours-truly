@@ -18,8 +18,12 @@ public sealed record ImportMapping(IReadOnlyList<ColumnMapping> Columns)
     /// user work out what the app wanted.</summary>
     public static ImportMapping Guess(ContactSheet sheet)
     {
+        // Guessed together rather than one heading at a time, so that two columns
+        // claiming one field — a mobile and a landline, a player's e-mail and a
+        // parent's — keep the likelier and leave the other out.
+        var guesses = FieldGuess.Guess(sheet.Columns);
         var columns = sheet.Columns
-            .Select((h, i) => new ColumnMapping(i, h, FieldGuess.Default(h)))
+            .Select((h, i) => new ColumnMapping(i, h, guesses[i]))
             .ToList();
 
         var named = columns.Any(c =>
