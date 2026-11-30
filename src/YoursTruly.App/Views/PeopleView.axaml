@@ -29,7 +29,7 @@
     <!-- Choosing a way for everybody showing at once: after a first import nobody has
          one, and ticking one beside every name is not a reasonable thing to ask. -->
     <WrapPanel Grid.Row="2" Orientation="Horizontal" ItemSpacing="9" LineSpacing="6" Margin="0,0,0,10">
-      <DropDownButton Name="PeopleChooseChannels" Content="Choose how these people hear from you"
+      <DropDownButton Name="PeopleChooseChannels" Classes="picker" Content="Choose how these people hear from you"
                       ToolTip.Tip="Chooses a way for everybody showing below at once. You can undo it.">
         <DropDownButton.Flyout>
           <Flyout Placement="BottomEdgeAlignedLeft">
