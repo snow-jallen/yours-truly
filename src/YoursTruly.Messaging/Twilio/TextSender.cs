@@ -13,7 +13,7 @@ public sealed class TextSender(ITwilioGateway gateway, TwilioSettings settings) 
         string address, OutgoingMessage message, CancellationToken cancellation = default)
     {
         if (!IsConfigured)
-            return SendOutcome.Failed(
+            return SendOutcome.Stopped(
                 "Yours Truly has no Twilio account to text from yet. Add your Account SID, Auth Token and Twilio number on the Setup screen.");
 
         if (!PhoneNumbers.IsDiallable(address))
@@ -35,7 +35,7 @@ public sealed class TextSender(ITwilioGateway gateway, TwilioSettings settings) 
         }
         catch (Exception failure)
         {
-            return SendOutcome.Failed(TwilioProblem.Explain(failure, address, settings));
+            return TwilioProblem.Outcome(failure, address, settings);
         }
     }
 

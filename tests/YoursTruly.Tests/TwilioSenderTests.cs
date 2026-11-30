@@ -220,6 +220,39 @@ public sealed class TwilioSenderTests
         var sender = new TextSender(new FakeTwilio(Api(999, "Account has insufficient balance")), Configured);
         var outcome = await sender.SendAsync("+14355550101", Message);
         Assert.Contains("out of credit", outcome.Error!, StringComparison.OrdinalIgnoreCase);
+        Assert.True(outcome.StopsRoute);
+    }
+
+    [Fact]
+    public async Task A_code_nothing_here_recognises_does_not_quote_twilio()
+    {
+        var sender = new TextSender(new FakeTwilio(Api(63999, "Queue overflow on shard 7")), Configured);
+        var outcome = await sender.SendAsync("+14355550101", Message);
+
+        Assert.Contains("Twilio refused to reach +14355550101", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("63999", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("shard", outcome.Error!, StringComparison.Ordinal);
+        Assert.False(outcome.StopsRoute);
+    }
+
+    [Fact]
+    public async Task A_failure_that_is_not_twilios_does_not_quote_the_exception()
+    {
+        var sender = new TextSender(new FakeTwilio(new InvalidOperationException("Sequence contains no elements")), Configured);
+        var outcome = await sender.SendAsync("+14355550101", Message);
+
+        Assert.Contains("does not recognise the reason", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("Sequence contains", outcome.Error!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Wrong_account_details_stop_the_rest_of_the_texts_going_the_same_way()
+    {
+        var outcome = await new TextSender(new FakeTwilio(Api(20003)), Configured).SendAsync("+14355550101", Message);
+        Assert.True(outcome.StopsRoute);
+
+        var oneNumber = await new TextSender(new FakeTwilio(Api(21211)), Configured).SendAsync("+14355550101", Message);
+        Assert.False(oneNumber.StopsRoute);
     }
 
     [Fact]
