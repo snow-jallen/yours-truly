@@ -15,7 +15,15 @@ public sealed record SentBatch(
     int Failed,
     int Skipped)
 {
-    public int Total => Sent + Failed + Skipped;
+    /// <summary>Messages that were with the sender when the send stopped, so nobody
+    /// knows whether they went. Shown as "may have been sent", never as either.</summary>
+    public int MaybeSent { get; init; }
+
+    /// <summary>The send did not finish: the app was closed, it crashed, or the user
+    /// stopped it. Everything it did get to is still on record.</summary>
+    public bool Interrupted { get; init; }
+
+    public int Total => Sent + Failed + Skipped + MaybeSent;
 
     /// <summary>"16 Sep 2026, 6:42 PM", in the reader's own time zone.</summary>
     public string When => At.ToLocalTime().ToString("d MMM yyyy, h:mm tt");
@@ -31,9 +39,10 @@ public sealed record SentBatch(
         }
     }
 
-    public string Outcome => Failed == 0 && Skipped == 0
-        ? $"{Sent} sent"
-        : $"{Sent} sent, {Failed} failed, {Skipped} skipped";
+    public string Outcome =>
+        (Failed == 0 && Skipped == 0 ? $"{Sent} sent" : $"{Sent} sent, {Failed} failed, {Skipped} skipped")
+        + (MaybeSent > 0 ? $", {MaybeSent} may have been sent" : "")
+        + (Interrupted ? " — stopped before it finished" : "");
 }
 
 /// <summary>One person's copy of a message, and what became of it.</summary>
@@ -62,8 +71,12 @@ public sealed record SentDelivery(
         DeliveryStatus.Sent => "Sent",
         DeliveryStatus.Failed => "Failed",
         DeliveryStatus.Skipped => "Skipped",
-        _ => "Pending",
+        _ => "May have been sent",
     };
+
+    /// <summary>Handed to the sender and never answered for: the send stopped while it
+    /// was in flight. It may have gone; it may not.</summary>
+    public bool MaybeSent => Status == DeliveryStatus.Pending;
 
     public string When => At is { } at ? at.ToLocalTime().ToString("h:mm tt") : "—";
 
@@ -78,7 +91,14 @@ public sealed record EarlierSend(
     DateTimeOffset At,
     string? Subject,
     string Body,
-    IReadOnlySet<Guid> AlreadyReceived);
+    IReadOnlySet<Guid> AlreadyReceived)
+{
+    /// <summary>People none of whose copies is known to have gone, but at least one of
+    /// whose was with the sender when an earlier send stopped. They may have it. Not in
+    /// <see cref="AlreadyReceived"/>, so the screen has to decide — and say — whether
+    /// to send to them again.</summary>
+    public IReadOnlySet<Guid> MaybeReceived { get; init; } = new HashSet<Guid>();
+}
 
 /// <summary>What was sent, when, and to whom. Written as each message goes out; this
 /// only reads it back.</summary>
@@ -96,7 +116,11 @@ public sealed class MessageLogService(AppDbContext db)
                 b.AudienceDescription,
                 b.Deliveries.Count(d => d.Status == DeliveryStatus.Sent),
                 b.Deliveries.Count(d => d.Status == DeliveryStatus.Failed),
-                b.Deliveries.Count(d => d.Status == DeliveryStatus.Skipped)))
+                b.Deliveries.Count(d => d.Status == DeliveryStatus.Skipped))
+            {
+                MaybeSent = b.Deliveries.Count(d => d.Status == DeliveryStatus.Pending),
+                Interrupted = b.SentAt == null,
+            })
             .AsNoTracking()
             .ToListAsync(cancellation);
 
@@ -128,7 +152,11 @@ public sealed class MessageLogService(AppDbContext db)
     /// <see cref="DeliveryStatus.Sent"/> on any channel. Somebody whose e-mail failed
     /// but whose text went has the message, so sending again would tell them twice.
     /// Somebody whose every copy failed, was skipped, or never got past pending does
-    /// not have it, and is exactly who a second send is for.</summary>
+    /// not have it, and is exactly who a second send is for.
+    ///
+    /// Pending is different since deliveries have been written down before being
+    /// attempted: it means the message was with the sender when the send stopped. Those
+    /// people are in <see cref="EarlierSend.MaybeReceived"/> instead.</summary>
     public async Task<EarlierSend?> EarlierSendAsync(Guid batchId, CancellationToken cancellation = default)
     {
         var batch = await db.MessageBatches.AsNoTracking()
@@ -141,9 +169,27 @@ public sealed class MessageLogService(AppDbContext db)
             .Distinct()
             .ToListAsync(cancellation);
 
+        var maybe = await db.MessageDeliveries
+            .Where(d => d.MessageBatchId == batchId && d.Status == DeliveryStatus.Pending)
+            .Select(d => d.PersonId)
+            .Distinct()
+            .ToListAsync(cancellation);
+
+        var have = received.ToHashSet();
         return new EarlierSend(
-            batch.Id, batch.SentAt ?? batch.CreatedAt, batch.Subject, batch.Body, received.ToHashSet());
+            batch.Id, batch.SentAt ?? batch.CreatedAt, batch.Subject, batch.Body, have)
+        {
+            MaybeReceived = maybe.Where(id => !have.Contains(id)).ToHashSet(),
+        };
     }
+
+    /// <summary>Sends that did not finish, newest first — what to offer to pick up from.</summary>
+    public Task<List<Guid>> InterruptedAsync(CancellationToken cancellation = default) =>
+        db.MessageBatches
+            .Where(b => b.SentAt == null)
+            .OrderByDescending(b => b.CreatedAt)
+            .Select(b => b.Id)
+            .ToListAsync(cancellation);
 
     /// <summary>The whole log as text, for pasting into a report or an email.</summary>
     public async Task<string> AsTextAsync(Guid batchId, CancellationToken cancellation = default)

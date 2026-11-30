@@ -13,6 +13,19 @@ public sealed record SendOutcome(SendStatus Status, string? ProviderMessageId, s
     public static SendOutcome Failed(string message) => new(SendStatus.Failed, null, message, null);
 
     public static SendOutcome Skipped(string why) => new(SendStatus.Skipped, null, why, null);
+
+    /// <summary>True when the failure belongs to the route rather than to this one
+    /// recipient — a wrong password, an account over its daily limit, a relay that has
+    /// locked this computer out — so that every later message on the same channel would
+    /// fail the same way. The send stops using that channel, marks the rest of it as not
+    /// sent with this message as the reason, and carries on with the other channels,
+    /// rather than failing three hundred times with a pause between each.</summary>
+    public bool StopsRoute { get; init; }
+
+    /// <summary>A failure that stops the route; see <see cref="StopsRoute"/>. Same rules
+    /// for the message as <see cref="Failed"/>.</summary>
+    public static SendOutcome RouteFailed(string message) =>
+        new(SendStatus.Failed, null, message, null) { StopsRoute = true };
 }
 
 /// <summary>One message, in every form a channel might need.
