@@ -806,8 +806,26 @@ public sealed class UserInterfaceTests : IDisposable
 
             Assert.True(large.Height > small.Height + 250,
                 $"{scroller} was {small.Height:0} tall in a 700px window and {large.Height:0} in a 1050px one");
-            Assert.True(large.Width > small.Width + 400,
+            // Most of the extra 500px, not all of it: on Send the message column takes a
+            // share too, up to its 400px cap, so it has room at the smallest window.
+            Assert.True(large.Width > small.Width + 300,
                 $"{scroller} was {small.Width:0} wide in a 1000px window and {large.Width:0} in a 1500px one");
+        }, _folder);
+
+    /// <summary>At the smallest window the filters wrap onto several lines; the list of
+    /// people must still get room of its own rather than being pushed off the bottom.</summary>
+    [Fact]
+    public Task The_smallest_window_still_shows_people_to_send_to() =>
+        InWindow(async (window, model) =>
+        {
+            await model.ShowSendAsync();
+            Resize(window, 900, 540);
+
+            var list = Scroller(window, "RecipientScroller");
+            Assert.True(list.Bounds.Height >= 150,
+                $"the recipient list was squeezed to {list.Bounds.Height:0}px");
+            Assert.True(list.Bounds.Width >= 300,
+                $"the recipient list was {list.Bounds.Width:0}px wide, too narrow for a name and its chips");
         }, _folder);
 
     /// <summary>Who it goes to sits beside what to say, so writing a message never

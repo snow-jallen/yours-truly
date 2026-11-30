@@ -17,16 +17,29 @@
                  Text="Choose who it goes to, write it once, and each person gets it the way they prefer."/>
     </StackPanel>
 
-    <!-- The compose column is fixed and the list takes the rest; 370 leaves the list
-         room to fit at the window's smallest. -->
-    <Grid Grid.Row="1" ColumnDefinitions="*,370" ColumnSpacing="20" Margin="0,18,0,0">
+    <!-- The compose column takes a share of the width between two bounds and the list
+         takes the rest. A fixed 370 left the list about 240 wide at the smallest window
+         (or with the largest text), where the filters wrapped one to a line and pushed
+         the list off the bottom; 290 is still room to write in, and 400 is as wide as a
+         message box needs to be however big the window gets. -->
+    <Grid Grid.Row="1" ColumnSpacing="20" Margin="0,18,0,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="0.6*" MinWidth="290" MaxWidth="400"/>
+      </Grid.ColumnDefinitions>
 
-      <!-- Who gets this -->
-      <Grid Grid.Column="0" RowDefinitions="Auto,Auto,*,Auto">
+      <!-- Who gets this. Normally exactly as tall as the window allows, with the list
+           taking whatever the filters leave. In a short window the filters and the
+           selection bar alone can fill it, so the column is given a floor (in the code
+           behind) and this scroller lets it run past the bottom rather than squeezing
+           the list to nothing. -->
+      <ScrollViewer Grid.Column="0" Name="WhoScroller"
+                    VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <Grid Name="Who" RowDefinitions="Auto,Auto,*,Auto">
         <!-- Filters. Search on its own line and the rest wrapping, because a single
              row of six controls runs out of width and pushes the search box off the
              left edge of the screen. -->
-        <StackPanel Grid.Row="0" Spacing="8" Margin="0,0,0,10">
+        <StackPanel Grid.Row="0" Name="Filters" Spacing="8" Margin="0,0,0,10">
           <TextBox Name="SendSearch" Text="{Binding Search}" AutomationProperties.Name="Search people"
                    PlaceholderText="Search a name, email, phone or note"/>
           <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
@@ -135,7 +148,7 @@
         </StackPanel>
 
         <!-- Selection bar + list -->
-        <Border Grid.Row="1" Background="{DynamicResource AccentSoft}" CornerRadius="9,9,0,0" Padding="13,9"
+        <Border Grid.Row="1" Name="SelectionBar" Background="{DynamicResource AccentSoft}" CornerRadius="9,9,0,0" Padding="13,9"
                 BorderBrush="{DynamicResource Line}" BorderThickness="1,1,1,0">
           <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
             <Button Content="Select all" Padding="10,3" FontSize="12.5"
@@ -262,9 +275,10 @@
             </ScrollViewer>
           </Grid>
         </Border>
-        <TextBlock Grid.Row="3" Text="{Binding MatchLine}" Margin="0,8,0,0" FontSize="12"
+        <TextBlock Grid.Row="3" Name="MatchLine" Text="{Binding MatchLine}" Margin="0,8,0,0" FontSize="12"
                    Foreground="{DynamicResource Ink3}"/>
       </Grid>
+      </ScrollViewer>
 
       <!-- What to say, what it will do, and the button — in that order, so the summary
            and anybody being left out are read before Send is pressed rather than after.
