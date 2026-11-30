@@ -787,6 +787,33 @@ public sealed class RelayTests : IAsyncDisposable
     }
 
     [Fact]
+    public void A_damaged_allowance_file_does_not_stop_the_relay_starting()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"yourstruly-allowance-{Guid.NewGuid():N}.txt");
+        try
+        {
+            var clock = new Clock(new DateTimeOffset(2026, 11, 6, 9, 0, 0, TimeSpan.Zero));
+            var good = clock.Now.AddMinutes(-5).ToUnixTimeMilliseconds();
+            File.WriteAllLines(file,
+            [
+                "99999999999999999",       // past the year 9999
+                long.MaxValue.ToString(CultureInfo.InvariantCulture),
+                "-62135596800001",          // before the year 1, once it has a sign
+                "garbage",
+                good.ToString(CultureInfo.InvariantCulture),
+            ]);
+
+            var allowance = new SendAllowance(perHour: 100, perDay: 10, clock, file);
+
+            Assert.Equal((9, 9), allowance.Remaining);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
     public void The_allowance_file_holds_times_and_nothing_else()
     {
         var file = Path.Combine(Path.GetTempPath(), $"yourstruly-allowance-{Guid.NewGuid():N}.txt");

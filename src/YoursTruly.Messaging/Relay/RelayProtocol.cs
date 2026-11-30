@@ -419,6 +419,8 @@ public sealed class SendAllowance
         while (_sent.Count > 0 && now - _sent.Peek() >= TimeSpan.FromDays(1)) _sent.Dequeue();
     }
 
+    private static readonly long LatestTime = DateTimeOffset.MaxValue.ToUnixTimeMilliseconds();
+
     private void Load()
     {
         if (_file is null || !File.Exists(_file)) return;
@@ -427,7 +429,10 @@ public sealed class SendAllowance
             var now = _clock.GetUtcNow();
             foreach (var line in File.ReadLines(_file))
             {
-                if (!long.TryParse(line.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var ms)) continue;
+                // A line that is not a time this can hold is skipped, not thrown over:
+                // a damaged file must not stop the relay from starting at all.
+                if (!long.TryParse(line.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var ms)
+                    || ms > LatestTime) continue;
                 var at = DateTimeOffset.FromUnixTimeMilliseconds(ms);
                 // A time in the future is a clock that was wrong; count it as now.
                 if (at > now) at = now;
