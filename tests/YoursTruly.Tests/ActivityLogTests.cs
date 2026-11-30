@@ -79,10 +79,9 @@ public sealed class RedactTests
         Assert.Contains("team.db", masked, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [WindowsOnlyFact("paths ignore case only on Windows")]
     public void A_path_written_in_other_capitals_on_Windows_still_loses_the_home_folder()
     {
-        if (!OperatingSystem.IsWindows()) return;
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
         var masked = Redact.Path(Path.Combine(home.ToUpperInvariant(), "team.db"));
