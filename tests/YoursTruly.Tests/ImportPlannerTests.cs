@@ -56,6 +56,23 @@ public sealed class ImportPlannerTests
     }
 
     [Fact]
+    public void A_cell_nobody_could_read_does_not_clear_what_is_on_record()
+    {
+        var existing = Existing("Ashby", "Miriam", email: "m@example.com", age: 86);
+        var incoming = Incoming("Ashby", "Miriam", age: null) with
+        {
+            BirthMonth = null, BirthDay = null,
+            Unreadable = new HashSet<ImportField> { ImportField.Email, ImportField.Birthday, ImportField.Age },
+        };
+
+        var plan = ImportPlanner.Plan([incoming], [existing], Everything);
+
+        Assert.Empty(plan.Updated);
+        Assert.Equal(1, plan.Unchanged);
+        Assert.Equal(1, plan.Unreadable[ImportField.Birthday]);
+    }
+
+    [Fact]
     public void A_file_still_updates_the_fields_it_does_carry()
     {
         var existing = Existing("Ashby", "Miriam", age: 86, phone: "(435) 555-0142");
@@ -171,6 +188,144 @@ public sealed class ImportPlannerTests
         ], [], Everything);
 
         Assert.Equal(["U12 Blue", "U14 Red"], plan.Groups);
+    }
+
+    // ---- people of the same name ------------------------------------------------------
+
+    private static ExistingPerson Undated(string last, string first, string? email = null) =>
+        new(Guid.NewGuid(), last, first, null, null, null, email, null, true);
+
+    [Fact]
+    public void The_order_of_the_file_does_not_decide_who_is_who()
+    {
+        var older = Existing("Denholm", "John", email: "john.a@example.com", month: 1, day: 12);
+        var younger = Existing("Denholm", "John", email: "john.b@example.com", month: 9, day: 3);
+        var a = Incoming("Denholm", "John", email: "new.a@example.com", month: 1, day: 12);
+        var b = Incoming("Denholm", "John", email: "new.b@example.com", month: 9, day: 3);
+
+        var one = ImportPlanner.Plan([a, b], [older, younger], Everything);
+        var other = ImportPlanner.Plan([b, a], [younger, older], Everything);
+
+        static Dictionary<Guid, string?> Who(ImportPlan plan) =>
+            plan.Updated.ToDictionary(u => u.Existing.Id, u => u.Incoming.Email);
+
+        Assert.Equal("new.a@example.com", Who(one)[older.Id]);
+        Assert.Equal(Who(one), Who(other));
+    }
+
+    [Fact]
+    public void Two_of_a_name_nothing_tells_apart_are_shown_rather_than_guessed()
+    {
+        var plan = ImportPlanner.Plan(
+            [Incoming("Smith", "John", email: "j1@example.com", month: 1, day: 1),
+             Incoming("Smith", "John", email: "j2@example.com", month: 2, day: 2)],
+            [Undated("Smith", "John"), Undated("Smith", "John")], Everything);
+
+        var ambiguous = Assert.Single(plan.Ambiguous);
+        Assert.Equal(2, ambiguous.Incoming.Count);
+        Assert.Equal(2, ambiguous.Existing.Count);
+        Assert.Empty(plan.Added);
+        Assert.Empty(plan.Updated);
+        Assert.Empty(plan.Deactivated);
+        Assert.Equal(2, plan.TotalInFile);
+    }
+
+    [Fact]
+    public void One_of_a_name_on_each_side_is_the_same_person_whatever_else_changed()
+    {
+        var plan = ImportPlanner.Plan(
+            [Incoming("Smith", "John", email: "new@example.com", month: 5, day: 6)],
+            [Existing("Smith", "John", email: "old@example.com", month: 7, day: 8)], Everything);
+
+        Assert.Single(plan.Updated);
+        Assert.Empty(plan.Ambiguous);
+    }
+
+    [Fact]
+    public void Somebody_listed_twice_in_the_file_is_one_person_in_both_groups()
+    {
+        var plan = ImportPlanner.Plan(
+            [Incoming("Ashby", "Miriam", email: "m@example.com", groups: "U12 Blue"),
+             Incoming("Quilley", "Barnaby"),
+             Incoming("ASHBY", "Miriam", email: "M@example.com", groups: "Choir")],
+            [], Everything);
+
+        Assert.Equal(2, plan.Added.Count);
+        Assert.Equal(["U12 Blue", "Choir"], plan.Added[0].Groups);
+        Assert.Equal(1, plan.MergedRows);
+    }
+
+    [Theory]
+    [InlineData("O'Brien", "Niamh", "O’Brien", "Niamh")]
+    [InlineData("Ashby", "Zoë", "Ashby", "Zoe")]
+    [InlineData("Ashby", "Mary  Ann", "Ashby", "Mary Ann")]
+    [InlineData("Smith-Jones", "Ann", "Smith–Jones", "ann")]
+    public void A_name_typed_differently_is_still_the_same_person(
+        string lastBefore, string firstBefore, string lastNow, string firstNow)
+    {
+        var plan = ImportPlanner.Plan(
+            [Incoming(lastNow, firstNow)], [Existing(lastBefore, firstBefore)], NoAges);
+
+        Assert.Equal(1, plan.Unchanged);
+        Assert.Empty(plan.Added);
+    }
+
+    [Fact]
+    public void Somebody_new_sharing_an_address_with_somebody_gone_is_offered_as_a_rename()
+    {
+        var before = Existing("Ashby", "Miriam", email: "miriam@example.com");
+        var plan = ImportPlanner.Plan(
+            [Incoming("Peacock", "Miriam", email: "miriam@example.com")], [before], Everything);
+
+        var rename = Assert.Single(plan.PossiblyRenamed);
+        Assert.Equal(before.Id, rename.Existing.Id);
+        Assert.Equal("Peacock", rename.Incoming.LastName);
+        Assert.Equal("e-mail address", rename.Shared);
+
+        // A hint, not a decision: the plan still does what it would have done.
+        Assert.Single(plan.Added);
+        Assert.Single(plan.Deactivated);
+    }
+
+    [Fact]
+    public void A_number_printed_with_different_punctuation_is_not_a_change()
+    {
+        var plan = ImportPlanner.Plan(
+            [Incoming("Winslade", "Verity", phone: "(435) 555-0142")],
+            [Existing("Winslade", "Verity", phone: "435-555-0142")], Everything);
+
+        Assert.Empty(plan.Updated);
+        Assert.Equal(1, plan.Unchanged);
+    }
+
+    [Fact]
+    public void Unchanged_people_are_carried_so_the_import_can_still_write_to_them()
+    {
+        var existing = Existing("Quilley", "Barnaby");
+        var plan = ImportPlanner.Plan([Incoming("Quilley", "Barnaby", groups: "Choir")], [existing], Everything);
+
+        var same = Assert.Single(plan.UnchangedPeople);
+        Assert.Equal(existing.Id, same.Existing.Id);
+        Assert.Equal(["Choir"], same.Incoming.Groups);
+    }
+
+    // ---- a file that would empty the list -----------------------------------------------
+
+    private static IReadOnlyList<ExistingPerson> Team(int count) =>
+        [.. Enumerable.Range(0, count).Select(i => Existing($"Member{i}", "Someone"))];
+
+    [Fact]
+    public void A_file_with_hardly_anybody_from_the_list_in_it_needs_confirming()
+    {
+        var team = Team(10);
+
+        Assert.True(ImportPlanner.Plan([Incoming("Member0", "Someone")], team, NoAges).WouldDeactivateMostOfTheList);
+        Assert.True(ImportPlanner.Plan([], team, NoAges).WouldDeactivateMostOfTheList);
+
+        var half = team.Take(5).Select(e => Incoming(e.LastName, e.FirstName)).ToList();
+        Assert.False(ImportPlanner.Plan(half, team, NoAges).WouldDeactivateMostOfTheList);
+        Assert.False(ImportPlanner.Plan([], team, NoAges, deactivateMissing: false).WouldDeactivateMostOfTheList);
+        Assert.Equal(10, ImportPlanner.Plan([], team, NoAges).ListedBefore);
     }
 
     [Fact]

@@ -35,11 +35,11 @@ public static class Audience
     {
         var all = people.ToList();
         var known = all.Where(p => KeyOf(p, sort.Key) is not null);
-        var unknown = all.Where(p => KeyOf(p, sort.Key) is null).OrderBy(p => p.SortName, Names);
+        var unknown = ByName(all.Where(p => KeyOf(p, sort.Key) is null).OrderBy(_ => 0));
 
-        var ordered = sort.Descending
-            ? known.OrderByDescending(p => KeyOf(p, sort.Key)!.Value).ThenBy(p => p.SortName, Names)
-            : known.OrderBy(p => KeyOf(p, sort.Key)!.Value).ThenBy(p => p.SortName, Names);
+        var ordered = ByName(sort.Descending
+            ? known.OrderByDescending(p => KeyOf(p, sort.Key)!.Value)
+            : known.OrderBy(p => KeyOf(p, sort.Key)!.Value));
 
         return [.. ordered, .. unknown];
     }
@@ -72,7 +72,12 @@ public static class Audience
         return new AudienceSummary(reachable, unreachable, byChannel);
     }
 
-    private static readonly StringComparer Names = StringComparer.OrdinalIgnoreCase;
+    /// <summary>Then by name, folded the way the importer matches names, so "Zoë" sorts
+    /// with "Zoe" and "O’Brien" with "O'Brien" rather than after every Z. The name as
+    /// written breaks a tie, so the order never depends on the order things came in.</summary>
+    private static IOrderedEnumerable<Recipient> ByName(IOrderedEnumerable<Recipient> people) =>
+        people.ThenBy(p => TextFold.Fold(p.SortName), StringComparer.Ordinal)
+              .ThenBy(p => p.SortName, StringComparer.Ordinal);
 
     /// <summary>A comparable value for the sort, or null when this person has none.</summary>
     private static long? KeyOf(Recipient person, AudienceSortKey key) => key switch

@@ -45,8 +45,8 @@ public sealed record AudienceFilter
     /// directory are not messaged.</summary>
     public static readonly AudienceFilter Everyone = new();
 
-    /// <summary>Matched against the name, e-mail, phone and note, case-insensitively
-    /// and anywhere in the value.
+    /// <summary>Matched against the name, e-mail, phone and note, anywhere in the value,
+    /// ignoring capitals and accents — "zoe" finds Zoë — by <see cref="TextFold"/>.
     ///
     /// The note is included on purpose: it makes the search box a tagging system
     /// without one having to be built. Write "choir" or "#ride-needed" in somebody's
@@ -106,11 +106,9 @@ public sealed record AudienceFilter
         return wanted.Length >= 3 && Digits(person.Phone).Contains(wanted, StringComparison.Ordinal);
     }
 
-    private static bool Has(string? value, string term) =>
-        value is not null && value.Contains(term, StringComparison.OrdinalIgnoreCase);
+    private static bool Has(string? value, string term) => TextFold.Contains(value, term);
 
-    private static string Digits(string? value) =>
-        new((value ?? "").Where(char.IsAsciiDigit).ToArray());
+    private static string Digits(string? value) => PhoneNumber.Digits(value);
 }
 
 public enum AudienceSortKey

@@ -26,10 +26,13 @@ public sealed class DirectoryServiceTests : IDisposable
 
     /// <summary>Imports the way the app does — against whoever is already stored — so
     /// importing twice updates people rather than duplicating them.</summary>
-    private static async Task SeedAsync(AppDbContext db, params NormalizedPerson[] people)
+    private static Task SeedAsync(AppDbContext db, params NormalizedPerson[] people) =>
+        SeedAsync(db, confirmed: false, people);
+
+    private static async Task SeedAsync(AppDbContext db, bool confirmed, params NormalizedPerson[] people)
     {
         var existing = await DirectoryService.ExistingPeople(db).ToListAsync();
-        var plan = ImportPlanner.Plan(people, existing, Everything);
+        var plan = ImportPlanner.Plan(people, existing, Everything) with { DeactivationConfirmed = confirmed };
         await new ImportService(db).ApplyAsync(
             new ContactSheet([], [], 1, "seed.pdf", new string('a', 64)), plan, Everything, Today);
     }
@@ -218,6 +221,31 @@ public sealed class DirectoryServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Seven_digits_take_the_area_code_from_Setup_and_say_so()
+    {
+        using var db = Open();
+        var service = new DirectoryService(db);
+        await service.AddPersonAsync("Winslade", "Verity", null, "555-0150", null, Today, areaCode: "208");
+
+        var verity = Assert.Single(await service.RecipientsAsync());
+        Assert.Equal("+12085550150", verity.Phone);
+        Assert.True(verity.PhoneAreaCodeAssumed);
+        Assert.Equal("208", verity.AssumedAreaCode);
+    }
+
+    [Fact]
+    public async Task Seven_digits_with_no_area_code_set_are_not_dialled_anywhere()
+    {
+        using var db = Open();
+        var service = new DirectoryService(db);
+        await service.AddPersonAsync("Winslade", "Verity", null, "555-0150", null, Today);
+
+        var verity = Assert.Single(await service.RecipientsAsync());
+        Assert.Null(verity.Phone);
+        Assert.Equal(UnreachableReason.MissingAddress, verity.ReachabilityVia(Channel.Text).Reason);
+    }
+
+    [Fact]
     public async Task Saving_the_same_details_twice_adds_nothing_the_second_time()
     {
         using var db = Open();
@@ -322,8 +350,9 @@ public sealed class DirectoryServiceTests : IDisposable
         await SeedAsync(db, Person("Winslade", "Verity", phone: "555-0150"));
         Assert.Equal(PersonSource.Imported, (await db.People.SingleAsync()).Source);
 
-        // So a later file that drops her now means what it says.
-        await SeedAsync(db, Person("Ashgrove", "Adelaide"));
+        // So a later file that drops her now means what it says — once the user has
+        // confirmed it, since she is the whole of the list.
+        await SeedAsync(db, confirmed: true, Person("Ashgrove", "Adelaide"));
         Assert.False((await db.People.FirstAsync(p => p.LastName == "Winslade")).IsActive);
     }
 

@@ -41,18 +41,23 @@ public sealed class DirectoryService(AppDbContext db)
     private static Recipient ToRecipient(Person p)
     {
         var email = Best(p, ContactKind.Email)?.Value ?? p.ImportedEmail;
-        var phone = Best(p, ContactKind.Phone)?.Normalized;
+        var phonePoint = Best(p, ContactKind.Phone);
+        var phone = phonePoint?.Normalized;
 
         return new Recipient(
             p.Id, p.LastName, p.FirstName, p.DisplayName, p.Age,
             p.BirthMonth, p.BirthDay, p.PreferredChannels, email, phone, p.IsActive)
         {
             Notes = p.Notes,
+            PhoneAreaCodeAssumed = phone is not null && phonePoint!.AreaCodeAssumed,
         };
     }
 
+    /// <summary>The chosen one, or failing that the newest typed in by hand. An imported
+    /// value that is not chosen is one the latest file no longer prints, and is never
+    /// fallen back on: sending to it would be sending somewhere the list says is wrong.</summary>
     private static ContactPoint? Best(Person p, ContactKind kind) =>
-        p.ContactPoints.Where(c => c.Kind == kind)
+        p.ContactPoints.Where(c => c.Kind == kind && (c.IsPreferred || c.Source != ContactSource.Imported))
             .OrderByDescending(c => c.IsPreferred)
             .ThenByDescending(c => c.AddedOn)
             .FirstOrDefault();
@@ -115,7 +120,7 @@ public sealed class DirectoryService(AppDbContext db)
         string? phone,
         string? notes,
         DateOnly today,
-        string defaultAreaCode = Normalizer.DefaultAreaCode,
+        string? areaCode = null,
         CancellationToken cancellation = default)
     {
         var last = (lastName ?? "").Trim();
@@ -135,7 +140,7 @@ public sealed class DirectoryService(AppDbContext db)
         db.People.Add(person);
 
         Record(person, ContactKind.Email, Clean(email), Clean(email)?.ToLowerInvariant(), false, today);
-        var (rawPhone, e164, assumed) = Normalizer.ParsePhone(phone, defaultAreaCode);
+        var (rawPhone, e164, assumed) = Normalizer.ParsePhone(phone, areaCode);
         Record(person, ContactKind.Phone, rawPhone, e164, assumed, today);
 
         await db.SaveChangesAsync(cancellation);
@@ -154,7 +159,7 @@ public sealed class DirectoryService(AppDbContext db)
         string? phone,
         string? notes,
         DateOnly today,
-        string defaultAreaCode = Normalizer.DefaultAreaCode,
+        string? areaCode = null,
         CancellationToken cancellation = default)
     {
         var person = await db.People.Include(p => p.ContactPoints)
@@ -163,7 +168,7 @@ public sealed class DirectoryService(AppDbContext db)
         var added = 0;
         added += Record(person, ContactKind.Email, Clean(email), Clean(email)?.ToLowerInvariant(), false, today);
 
-        var (rawPhone, e164, assumed) = Normalizer.ParsePhone(phone, defaultAreaCode);
+        var (rawPhone, e164, assumed) = Normalizer.ParsePhone(phone, areaCode);
         added += Record(person, ContactKind.Phone, rawPhone, e164, assumed, today);
 
         person.Notes = Clean(notes);

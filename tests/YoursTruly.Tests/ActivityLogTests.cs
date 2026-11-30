@@ -39,6 +39,66 @@ public sealed class RedactTests
         Assert.Contains("check the spelling", masked, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("+44 7700 900123", "900123")]
+    [InlineData("435 555 0100", "555 0100")]
+    [InlineData("+1 (435) 555-0101", "(435)")]
+    [InlineData("+1 (435) 555-0101", "555-0101")]
+    [InlineData("435.555.0102", "555.0102")]
+    public void A_number_printed_with_spaces_in_it_is_masked_whole(string number, string mustNotSurvive)
+    {
+        var masked = Redact.Failure($"The message to {number} could not be delivered.");
+
+        Assert.DoesNotContain(mustNotSurvive, masked, StringComparison.Ordinal);
+        Assert.Contains("could not be delivered", masked, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_short_number_such_as_an_error_code_is_left_alone()
+    {
+        Assert.Contains("21610", Redact.Failure("Twilio said 21610."), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_address_quoted_back_url_encoded_is_masked_too()
+    {
+        var masked = Redact.Failure("POST /send?to=a.b%40example.com failed");
+
+        Assert.DoesNotContain("a.b%40example.com", masked, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("a.b@example.com", masked, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("example.com", masked, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void A_path_inside_a_failure_loses_the_home_folder()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var masked = Redact.Failure($"Could not find file '{Path.Combine(home, "Documents", "team.db")}'.");
+
+        Assert.DoesNotContain(home, masked, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("team.db", masked, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_path_written_in_other_capitals_on_Windows_still_loses_the_home_folder()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+        var masked = Redact.Path(Path.Combine(home.ToUpperInvariant(), "team.db"));
+        Assert.StartsWith("~", masked, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_users_name_is_masked_wherever_it_turns_up()
+    {
+        var user = Environment.UserName;
+        if (user.Length < 3) return;
+
+        var masked = Redact.Path($@"D:\Backups\{user}\team.db");
+        Assert.DoesNotContain(user, masked, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public void A_path_loses_the_users_home_folder_and_therefore_their_name()
     {
@@ -111,6 +171,19 @@ public sealed class ActivityLogTests : IDisposable
         log.Failure("send.stopped", new Exception("could not reach +14355550142"));
 
         Assert.DoesNotContain("4355550142", File.ReadAllText(log.TodaysFile), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_logged_failure_quoting_a_spaced_number_or_an_encoded_address_leaks_neither()
+    {
+        var log = new JsonlActivityLog(_folder);
+        log.Failure("send.stopped", new Exception(
+            "could not reach +44 7700 900123, (435) 555-0101 or v.winslade%40example.com"));
+
+        var written = File.ReadAllText(log.TodaysFile);
+        Assert.DoesNotContain("900123", written, StringComparison.Ordinal);
+        Assert.DoesNotContain("555-0101", written, StringComparison.Ordinal);
+        Assert.DoesNotContain("winslade", written, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

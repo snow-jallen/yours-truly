@@ -233,17 +233,35 @@ addresses sitting in a file on a desk.
 unchanged — and changes nothing. `ImportService.ApplyAsync` writes it in one
 transaction, or not at all.
 
-A file of people issues no stable identifier, so people are matched on **name plus
-birthday**, then on name alone for anyone left over. Where a birthday is printed it is
-the strongest signal available: it does not change, and it is what tells two people of
-the same name apart.
+A file of people issues no stable identifier, so people are matched on their **name**,
+folded by `TextFold` so that O'Brien is O’Brien and Zoë is Zoe — the same fold the
+search box and the sort use. One person of a name in the file and one on record are the
+same person. Where a name belongs to more than one, they are paired by what they share —
+a birthday, an e-mail address, a phone number — and **never by the order of the file**,
+which is how two John Smiths used to swap addresses. Whatever still cannot be told apart
+is left untouched and listed on the plan as `Ambiguous`. The same person listed twice in
+one file is merged, with both rows' groups. Somebody new who shares a detail with
+somebody who dropped out is offered as `PossiblyRenamed` and never merged.
+
+A cell that is **blank** says the value is gone; a cell holding something that **cannot
+be read** — "N/A" for an e-mail, "spring" for a birthday, a number that is not one — says
+nothing, and is left alone and counted (`ImportPlan.Unreadable`). Telling those apart is
+what stops a re-export in a different date format wiping every birthday.
+
+A plan that would mark people as gone when the file is empty, or when fewer than a fifth
+of the list turned up in it, sets `WouldDeactivateMostOfTheList`, and `ApplyAsync`
+refuses it until the user confirms (`DeactivationConfirmed`). That is nearly always the
+wrong file or the wrong list.
 
 The split that matters:
 
 * **An import owns the fields it is being imported for.** The mapping says which, and
   those are overwritten every time. A field the file carried and left blank is still
   cleared — the file said something about it. A field the file has no column for is left
-  alone: silence is not an instruction to blank anything.
+  alone: silence is not an instruction to blank anything. For addresses and numbers this
+  means where messages go: the value the latest file prints is the one used, an imported
+  value it no longer prints is never used again, and a value typed in by hand and chosen
+  still wins over both.
 * **Yours Truly owns** the chosen channels, notes, and any contact details typed in by hand.
   No import may touch them. There are tests for this.
 * **Groups are added to and never emptied.** An import puts people into the groups its

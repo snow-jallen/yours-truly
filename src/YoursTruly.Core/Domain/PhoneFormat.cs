@@ -13,9 +13,10 @@ public static class PhoneFormat
         var raw = (number ?? "").Trim();
         if (raw.Length == 0) return "";
 
-        var digits = new string(raw.Where(char.IsAsciiDigit).ToArray());
-        if (digits.Length == 11 && digits[0] == '1') digits = digits[1..];
-        if (digits.Length != 10) return raw;
+        // Read the way everything else reads it, so a number from another country is
+        // never squeezed into North American brackets.
+        if (PhoneNumber.Parse(raw) is not { E164: ['+', '1', ..] } parsed) return raw;
+        var digits = parsed.E164[2..];
 
         return $"({digits[..3]}) {digits[3..6]}-{digits[6..]}";
     }

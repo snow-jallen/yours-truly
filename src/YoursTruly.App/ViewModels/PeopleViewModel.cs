@@ -256,6 +256,11 @@ public sealed partial class PeopleViewModel(AppServices services, Func<Task>? im
         Editing = new PersonEditor(row.Person, _groups, SaveDetailsAsync, () => Editing = null);
     }
 
+    /// <summary>The area code from Setup, for a number typed in with seven digits; null
+    /// when none is set, which leaves such a number unreadable rather than guessed.</summary>
+    private string? AreaCode() =>
+        PhoneNumber.AreaCode(new Messaging.Settings.SettingsStore(services.SettingsPath).Load().DefaultAreaCode);
+
     private async Task SaveDetailsAsync(PersonEditor editor)
     {
         if (editor.IsNew)
@@ -264,7 +269,7 @@ public sealed partial class PeopleViewModel(AppServices services, Func<Task>? im
             {
                 var id = await new DirectoryService(adding).AddPersonAsync(
                     editor.LastName, editor.FirstName,
-                    editor.Email, editor.Phone, editor.Notes, AppServices.Today);
+                    editor.Email, editor.Phone, editor.Notes, AppServices.Today, AreaCode());
                 await SaveGroupsAsync(adding, id, editor);
             }
 
@@ -281,7 +286,7 @@ public sealed partial class PeopleViewModel(AppServices services, Func<Task>? im
         await using (var db = services.Db())
         {
             added = await new DirectoryService(db).UpdateDetailsAsync(
-                editor.Id, editor.Email, editor.Phone, editor.Notes, AppServices.Today);
+                editor.Id, editor.Email, editor.Phone, editor.Notes, AppServices.Today, AreaCode());
             await SaveGroupsAsync(db, editor.Id, editor);
         }
 
