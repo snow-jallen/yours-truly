@@ -154,6 +154,7 @@ public sealed partial class PersonEditor : ObservableObject
 public sealed partial class PeopleViewModel(AppServices services, Func<Task>? importFile = null)
     : ObservableObject
 {
+    private AppServices Services => services;
     private IReadOnlyList<Recipient> _all = [];
     private IReadOnlyList<GroupSummary> _groups = [];
     private AudienceSort _sort = AudienceSort.ByName;
