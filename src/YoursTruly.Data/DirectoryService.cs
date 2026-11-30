@@ -53,8 +53,11 @@ public sealed class DirectoryService(AppDbContext db)
         };
     }
 
+    /// <summary>The chosen one, or failing that the newest typed in by hand. An imported
+    /// value that is not chosen is one the latest file no longer prints, and is never
+    /// fallen back on: sending to it would be sending somewhere the list says is wrong.</summary>
     private static ContactPoint? Best(Person p, ContactKind kind) =>
-        p.ContactPoints.Where(c => c.Kind == kind)
+        p.ContactPoints.Where(c => c.Kind == kind && (c.IsPreferred || c.Source != ContactSource.Imported))
             .OrderByDescending(c => c.IsPreferred)
             .ThenByDescending(c => c.AddedOn)
             .FirstOrDefault();

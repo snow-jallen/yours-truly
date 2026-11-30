@@ -75,7 +75,7 @@ public sealed class ImportService(AppDbContext db)
             ApplyFields(person, incoming, mapping, today);
             db.People.Add(person);
             run.Changes.Add(new PersonChange { PersonId = person.Id, Kind = ChangeKind.Added });
-            await SyncContactAsync(person, incoming, mapping, today, cancellation);
+            SyncContact(person, incoming, mapping, today);
             Join(person.Id, incoming);
         }
 
@@ -93,7 +93,7 @@ public sealed class ImportService(AppDbContext db)
                     OldValue = change.From,
                     NewValue = change.To,
                 });
-            await SyncContactAsync(person, update.Incoming, mapping, today, cancellation);
+            SyncContact(person, update.Incoming, mapping, today);
             Join(person.Id, update.Incoming);
         }
 
@@ -105,7 +105,7 @@ public sealed class ImportService(AppDbContext db)
             person.LastSeenOn = today;
             ApplyFields(person, returning.Incoming, mapping, today);
             run.Changes.Add(new PersonChange { PersonId = person.Id, Kind = ChangeKind.Reactivated });
-            await SyncContactAsync(person, returning.Incoming, mapping, today, cancellation);
+            SyncContact(person, returning.Incoming, mapping, today);
             Join(person.Id, returning.Incoming);
         }
 
@@ -160,37 +160,53 @@ public sealed class ImportService(AppDbContext db)
 
     /// <summary>Keeps the contact points in step with what the file printed. A value
     /// somebody typed in that now appears in a file is marked as seen rather than
-    /// duplicated.</summary>
-    private async Task SyncContactAsync(
-        Person person, NormalizedPerson incoming, ImportMapping mapping, DateOnly today,
-        CancellationToken cancellation)
+    /// duplicated. The person must have been loaded with their contact points.</summary>
+    private static void SyncContact(
+        Person person, NormalizedPerson incoming, ImportMapping mapping, DateOnly today)
     {
         if (mapping.Carries(ImportField.Email))
-            await UpsertAsync(person, ContactKind.Email, incoming.Email, Normalize(incoming.Email),
-                false, today, cancellation);
+            Upsert(person, ContactKind.Email, incoming.Email, Normalize(incoming.Email), false, today);
         if (mapping.Carries(ImportField.Phone))
-            await UpsertAsync(person, ContactKind.Phone, incoming.PhoneRaw, incoming.PhoneE164,
-                incoming.AreaCodeAssumed, today, cancellation);
+            Upsert(person, ContactKind.Phone, incoming.PhoneRaw, incoming.PhoneE164,
+                incoming.AreaCodeAssumed, today);
     }
 
-    private async Task UpsertAsync(
+    /// <summary>Makes what the file says now the imported value that is used.
+    ///
+    /// The file owns its own values and nothing else. Every imported value it no longer
+    /// prints stops being used — including when it prints nothing, which is how a blank
+    /// cell in a column the file does carry clears an address. The value it does print
+    /// is used, unless somebody typed one in by hand and chose it: that still wins.
+    /// A detail typed in by hand is never changed here beyond being marked as seen,
+    /// which is what takes it off the Changes since import list.</summary>
+    private static void Upsert(
         Person person, ContactKind kind, string? value, string? normalized,
-        bool areaCodeAssumed, DateOnly today, CancellationToken cancellation)
+        bool areaCodeAssumed, DateOnly today)
     {
+        var points = person.ContactPoints.Where(c => c.Kind == kind).ToList();
+        var key = normalized ?? value;
+        var match = key is null
+            ? null
+            : points.FirstOrDefault(c =>
+                string.Equals(c.Normalized ?? c.Value, key, StringComparison.OrdinalIgnoreCase));
+
+        foreach (var stale in points.Where(c => c.Source == ContactSource.Imported && c != match))
+            stale.IsPreferred = false;
+
         if (value is null) return;
 
-        if (db.Entry(person).State != EntityState.Added)
-            await db.Entry(person).Collection(p => p.ContactPoints).LoadAsync(cancellation);
+        var handTypedChosen = points.Any(c => c.Source == ContactSource.Local && c.IsPreferred);
 
-        var existing = person.ContactPoints.FirstOrDefault(c =>
-            c.Kind == kind && string.Equals(c.Normalized ?? c.Value, normalized ?? value, StringComparison.OrdinalIgnoreCase));
-
-        if (existing is not null)
+        if (match is not null)
         {
-            existing.LastSeenInImportOn = today;
-            existing.Value = value;
-            existing.Normalized = normalized;
-            existing.AreaCodeAssumed = areaCodeAssumed;
+            match.LastSeenInImportOn = today;
+            if (match.Source == ContactSource.Imported)
+            {
+                match.Value = value;
+                match.Normalized = normalized;
+                match.AreaCodeAssumed = areaCodeAssumed;
+                match.IsPreferred = !handTypedChosen;
+            }
             return;
         }
 
@@ -204,7 +220,7 @@ public sealed class ImportService(AppDbContext db)
             AreaCodeAssumed = areaCodeAssumed,
             AddedOn = today,
             LastSeenInImportOn = today,
-            IsPreferred = !person.ContactPoints.Any(c => c.Kind == kind && c.IsPreferred),
+            IsPreferred = !handTypedChosen,
         });
     }
 
