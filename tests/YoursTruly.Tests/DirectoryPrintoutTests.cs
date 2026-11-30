@@ -57,6 +57,26 @@ public sealed class DirectoryPrintoutTests
     }
 
     [Fact]
+    public void Keeps_details_set_a_little_right_of_the_name_in_the_same_band()
+    {
+        // Bands used to be a fixed twelve-point grid, so a name at 50 and its details at
+        // 55 fell either side of a grid line and Rowan lost his phone and address.
+        var people = SheetHelp.Read(SyntheticDirectory.Build(detailOffset: 5), "nudged.pdf").People();
+
+        var rowan = Assert.Single(people, p => p.FirstName == "Rowan" && p.LastName == "Ashgrove");
+        Assert.Equal("rowan.ashgrove@example.com", rowan.Email);
+        Assert.Equal("+14355550131", rowan.PhoneE164);
+    }
+
+    [Fact]
+    public void Says_which_page_each_person_was_on()
+    {
+        var sheet = Sheet();
+        Assert.Equal(1, sheet.Rows.Single(r => r.Cell(0) == "Quilley, Odile").Page);
+        Assert.Equal(2, sheet.Rows.Single(r => r.Cell(0) == "Winslade, Casimir").Page);
+    }
+
+    [Fact]
     public void Reads_children_across_three_bands_and_two_lines()
     {
         var winslade = Sheet().People().Where(p => p.LastName == "Winslade").ToList();

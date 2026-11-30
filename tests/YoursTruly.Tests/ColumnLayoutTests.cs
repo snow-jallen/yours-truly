@@ -73,6 +73,17 @@ public sealed class ColumnLayoutTests
     }
 
     [Fact]
+    public void Never_fuses_two_whole_addresses_into_one()
+    {
+        // Two people sharing a cell, one address per line. Joined with nothing they make
+        // a string with two @s that still looks like an address to a loose pattern — and
+        // sends to nobody.
+        var lines = PdfLines.Of(9.0,
+            (344.7, 606, "ada@example.com"), (344.7, 594, "bea@example.com"));
+        Assert.Equal("ada@example.com bea@example.com", Layout().Cell(lines, Email));
+    }
+
+    [Fact]
     public void Rejoins_a_wrapped_phone_number_the_same_way()
     {
         var lines = PdfLines.Of(9.0, (284.1, 606, "(435) 555-"), (284.1, 594, "0100"));

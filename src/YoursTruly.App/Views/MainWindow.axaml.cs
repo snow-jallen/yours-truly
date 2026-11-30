@@ -59,7 +59,12 @@ public partial class MainWindow : Window, IFilePicker, IClipboardWriter, IDataba
         {
             Title = "Choose a file of people",
             AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType("PDF") { Patterns = ["*.pdf"] }],
+            FileTypeFilter =
+            [
+                new FilePickerFileType("A file of people") { Patterns = ["*.pdf", "*.csv", "*.xlsx", "*.tsv"] },
+                new FilePickerFileType("PDF") { Patterns = ["*.pdf"] },
+                new FilePickerFileType("Spreadsheet") { Patterns = ["*.csv", "*.xlsx", "*.tsv"] },
+            ],
         });
         return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
