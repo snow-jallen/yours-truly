@@ -74,10 +74,26 @@ public sealed partial class ImportViewModel : ObservableObject
 
     private ContactSheet? _sheet;
 
-    /// <summary>The plan, and the column choices it was worked out from. Kept together:
-    /// applying a plan with whatever the drop-downs say now, rather than what they said
-    /// when it was made, is how a column changed mid-plan could import the wrong thing.</summary>
-    private (ImportPlan Plan, ImportMapping Mapping)? _planned;
+    /// <summary>The plan, the column choices it was worked out from, the list it was
+    /// worked out against, and whether the user has said yes to its marking most of that
+    /// list as gone. Kept together: applying a plan with whatever the drop-downs say now,
+    /// rather than what they said when it was made, is how a column changed mid-plan
+    /// could import the wrong thing — and a "yes" given about one list, carried over to
+    /// another, is how most of the second could be marked gone without being asked.</summary>
+    private Planned? _planned;
+
+    private sealed record Planned(ImportPlan Plan, ImportMapping Mapping, string TargetPath, bool Confirmed = false);
+
+    private Planned? Plan
+    {
+        get => _planned;
+        set
+        {
+            _planned = value;
+            DeactivationConfirmed = value?.Confirmed ?? false;
+            OnPropertyChanged(nameof(IsReady));
+        }
+    }
 
     /// <summary>Bumped by every replan. Only the newest one is allowed to touch the
     /// screen, so two in flight cannot interleave their rows or leave the older answer.</summary>
@@ -270,20 +286,21 @@ public sealed partial class ImportViewModel : ObservableObject
     /// nothing on screen explaining why, which is the worst way for this to fail. See
     /// OnTargetChanged, which once forgot.</summary>
     public bool IsReady => MappingProblem.Length == 0 && HasFile && HasTarget && !ReadLooksWrong
-                           && !Replanning && (!AskingAboutDeactivation || DeactivationConfirmed);
+                           && !Replanning && _planned is not null
+                           && (!AskingAboutDeactivation || DeactivationConfirmed);
 
     partial void OnMappingProblemChanged(string value) => OnPropertyChanged(nameof(IsReady));
     partial void OnHasFileChanged(bool value) => OnPropertyChanged(nameof(IsReady));
 
-    partial void OnMarkMissingInactiveChanged(bool value)
-    {
-        DeactivationConfirmed = false;
-        Replan();
-    }
+    partial void OnMarkMissingInactiveChanged(bool value) => Replan();
 
-    /// <summary>"Yes, mark them no longer listed".</summary>
+    /// <summary>"Yes, mark them no longer listed" — about the plan on screen, and only
+    /// that one. Any new plan asks again.</summary>
     [RelayCommand]
-    private void ConfirmDeactivation() => DeactivationConfirmed = true;
+    private void ConfirmDeactivation()
+    {
+        if (_planned is { } planned) Plan = planned with { Confirmed = true };
+    }
 
     /// <summary>"No — it's a second list, leave them alone": the same as unticking
     /// "mark anyone missing", which is what it means.</summary>
@@ -318,6 +335,9 @@ public sealed partial class ImportViewModel : ObservableObject
         Status = "Reading the file…";
         Columns.Clear();
         Changes.Clear();
+        // Whatever was planned, and said yes to, was about the last file.
+        _planVersion++;
+        Plan = null;
         _reading?.Cancel();
         var reading = _reading = new CancellationTokenSource();
 
@@ -421,12 +441,17 @@ public sealed partial class ImportViewModel : ObservableObject
         }
         catch (Exception e)
         {
+            // ReplanAsync catches what planning throws; this is for anything else.
             Log.Failure("import.plan", e);
+            _planVersion++;
+            ShowNoPlan();
             Failed = true;
-            Replanning = false;
-            Status = "That change could not be worked out. Try choosing it again; if it keeps happening, copy the log from Setup.";
+            Status = CouldNotPlan;
         }
     }
+
+    private const string CouldNotPlan =
+        "That change could not be worked out. Try choosing it again; if it keeps happening, copy the log from Setup.";
 
     /// <summary>What the file would do, given how its columns are currently set. Run
     /// again on every change, so the numbers below the columns always belong to the
@@ -436,23 +461,16 @@ public sealed partial class ImportViewModel : ObservableObject
         if (_sheet is null) return;
         var version = ++_planVersion;
 
+        // A new plan is on its way, so the old one — and any "yes" given about it — is
+        // no longer what Import would do.
+        Plan = null;
+
         var mapping = Mapping();
         MappingProblem = mapping.Problem ?? "";
 
         if (!mapping.IsReady || Target is null)
         {
-            _planned = null;
-            Replanning = false;
-            Changes.Clear();
-            InFile = Added = Updated = Deactivated = Unchanged = 0;
-            GroupLine = "";
-            NamelessNote = "";
-            AmbiguousNote = "";
-            RenameNotes = [];
-            ReadNotes = [];
-            DeactivationQuestion = "";
-            ReadLooksWrong = false;
-            Status = "";
+            ShowNoPlan();
             return;
         }
 
@@ -464,16 +482,49 @@ public sealed partial class ImportViewModel : ObservableObject
         // Against the list this import is aimed at, which is not necessarily the one
         // open — and on a first run is never one that exists yet.
         ImportPlan plan;
-        await using (var db = await _services.ForPlanningAsync(target.Path))
+        try
+        {
+            await using var db = await _services.ForPlanningAsync(target.Path);
             plan = await new ImportService(db).PlanAsync(sheet, mapping, markMissing,
                 areaCode: Core.Domain.PhoneNumber.AreaCode(_store.Load().DefaultAreaCode));
+        }
+        catch (Exception e)
+        {
+            Log.Failure("import.plan", e);
+            // A newer change has started since and owns the screen now.
+            if (version != _planVersion) return;
+            ShowNoPlan();
+            Failed = true;
+            Status = e is ListOpenException
+                ? $"‘{target.Name}’ could not be opened, so nothing can be imported into it. {e.Message}"
+                : CouldNotPlan;
+            return;
+        }
 
         // A newer change has started since; its answer is the one to show.
         if (version != _planVersion) return;
 
-        _planned = (plan, mapping);
+        Plan = new Planned(plan, mapping, target.Path);
         Replanning = false;
         Show(plan, target);
+    }
+
+    /// <summary>Nothing to import: no numbers, no questions, and nothing for the button
+    /// to apply.</summary>
+    private void ShowNoPlan()
+    {
+        Plan = null;
+        Replanning = false;
+        Changes.Clear();
+        InFile = Added = Updated = Deactivated = Unchanged = 0;
+        GroupLine = "";
+        NamelessNote = "";
+        AmbiguousNote = "";
+        RenameNotes = [];
+        ReadNotes = [];
+        DeactivationQuestion = "";
+        ReadLooksWrong = false;
+        Status = "";
     }
 
     private void Show(ImportPlan plan, ListChoice target)
@@ -533,7 +584,16 @@ public sealed partial class ImportViewModel : ObservableObject
         try
         {
             var into = Target;
-            var plan = planned.Plan with { DeactivationConfirmed = DeactivationConfirmed };
+
+            // The plan was worked out against one list; written into another, every
+            // number on screen would be wrong.
+            if (!ListChoice.Same(planned.TargetPath, into.Path))
+            {
+                Replan();
+                return;
+            }
+
+            var plan = planned.Plan with { DeactivationConfirmed = planned.Confirmed };
             var backup = File.Exists(into.Path) ? AppDatabase.BackUp(into.Path, DateTimeOffset.Now) : null;
 
             await using (var db = await _services.DbAtAsync(into.Path))
@@ -589,7 +649,7 @@ public sealed partial class ImportViewModel : ObservableObject
     {
         _planVersion++;
         _sheet = null;
-        _planned = null;
+        Plan = null;
         HasFile = false;
         Columns.Clear();
         Changes.Clear();
@@ -600,11 +660,10 @@ public sealed partial class ImportViewModel : ObservableObject
         RenameNotes = [];
         ReadNotes = [];
         DeactivationQuestion = "";
-        DeactivationConfirmed = false;
         Replanning = false;
         MarkMissingInactive = true;
         _sheet = null;
-        _planned = null;
+        Plan = null;
     }
 
     private static string Blank(string? s) => string.IsNullOrWhiteSpace(s) ? "(none)" : s;
