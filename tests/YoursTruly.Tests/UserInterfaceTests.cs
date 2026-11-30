@@ -1361,7 +1361,7 @@ public sealed class UserInterfaceTests : IDisposable
             Assert.False(setup.IsDirty);
             Assert.Equal("Everything here is saved.", setup.SaveHint);
 
-            setup.Signature = "Jonathan Allen";
+            setup.DisplayName = "Jonathan";
             Assert.True(setup.IsDirty);
             Assert.Contains("not saved", setup.SaveHint, StringComparison.Ordinal);
 

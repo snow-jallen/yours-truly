@@ -57,6 +57,22 @@
     <Setter Property="AutomationProperties.LiveSetting" Value="Assertive"/>
   </Style>
 
+  <!-- What a Test button said. Green when it got through and red when it did not, so
+       a failure is not the same grey sentence as "Sending you a test…". -->
+  <Style Selector="TextBlock.result">
+    <Setter Property="FontSize" Value="12.5"/>
+    <Setter Property="TextWrapping" Value="Wrap"/>
+    <Setter Property="Foreground" Value="{DynamicResource Ink2}"/>
+    <Setter Property="AutomationProperties.LiveSetting" Value="Polite"/>
+  </Style>
+  <Style Selector="TextBlock.result.passed">
+    <Setter Property="Foreground" Value="{DynamicResource Good}"/>
+  </Style>
+  <Style Selector="TextBlock.result.failed">
+    <Setter Property="Foreground" Value="{DynamicResource Crit}"/>
+    <Setter Property="AutomationProperties.LiveSetting" Value="Assertive"/>
+  </Style>
+
   <!-- A small rounded label: "It works", "Saved", "Not saved yet". -->
   <Style Selector="Border.pill">
     <Setter Property="CornerRadius" Value="20"/>

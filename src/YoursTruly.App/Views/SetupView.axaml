@@ -1,19 +1,32 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:YoursTruly.App.ViewModels"
+             xmlns:views="using:YoursTruly.App.Views"
              xmlns:settings="using:YoursTruly.Messaging.Settings"
              xmlns:relay="using:YoursTruly.Messaging.Relay"
              x:Class="YoursTruly.App.Views.SetupView"
              x:DataType="vm:SetupViewModel">
 
+  <UserControl.KeyBindings>
+    <KeyBinding Gesture="Ctrl+S" Command="{Binding SaveCommand}"/>
+    <KeyBinding Gesture="Meta+S" Command="{Binding SaveCommand}"/>
+  </UserControl.KeyBindings>
+
   <!-- The form scrolls; Save does not. Nobody should have to go looking for it to find
        out whether their typing has been kept. -->
   <Grid RowDefinitions="*,Auto">
-  <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-    <StackPanel Margin="28,26,28,20" MaxWidth="900" HorizontalAlignment="Stretch">
+  <ScrollViewer Grid.Row="0" Name="SetupScroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+    <!-- Left, like every other screen: centred, it moved sideways as the window grew. -->
+    <StackPanel Margin="28,26,28,20" MaxWidth="900" HorizontalAlignment="Left">
     <TextBlock Classes="h2" Text="Setup"/>
     <TextBlock Classes="lede" Margin="0,4,0,0"
                Text="Your lists of people, and the accounts Yours Truly sends through. Each account has a Test button that sends a real message to you, so it only says “it works” once it actually has. Change any of the details and it stops saying so until you test again."/>
+
+    <!-- The settings could not be read as they were: said first, because it is the
+         reason this screen may be emptier than it was. -->
+    <Border Classes="notice caution" Margin="0,16,0,0" IsVisible="{Binding HasSettingsProblem}">
+      <TextBlock Classes="para alert" Text="{Binding SettingsProblem}" Foreground="{DynamicResource Ink}"/>
+    </Border>
 
     <!-- The lists. First, and the only card with a red edge: what it holds is the
          thing worth being careful with. -->
@@ -26,14 +39,14 @@
             <TextBlock Text="Your lists of people" FontWeight="SemiBold" FontSize="14"
                        Foreground="{DynamicResource Ink}"/>
             <TextBlock Text="One file each, on this computer — not in the cloud, not on a server"
-                       FontSize="12" Foreground="{DynamicResource Ink3}"/>
+                       FontSize="12" Foreground="{DynamicResource Ink3}" TextWrapping="Wrap"/>
           </StackPanel>
         </Border>
         <StackPanel Margin="15" Spacing="12">
 
-          <StackPanel Spacing="6">
+          <StackPanel Spacing="6" IsVisible="{Binding HasList}">
             <TextBlock Classes="eyebrow" Text="THE LIST THAT IS OPEN"/>
-            <TextBox Text="{Binding ListName}" MaxLength="60"
+            <TextBox Text="{Binding ListName}" MaxLength="60" AutomationProperties.Name="Name of the open list"
                      PlaceholderText="Soccer team"/>
             <Border Background="{DynamicResource Surface2}" CornerRadius="6" Padding="10,7"
                     BorderBrush="{DynamicResource Line}" BorderThickness="1">
@@ -55,12 +68,16 @@
                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13"
                                    Foreground="{DynamicResource Ink}"/>
                         <TextBlock Text="{Binding Path}" Classes="mono" FontSize="11"
+                                   ToolTip.Tip="{Binding Path}" AutomationProperties.HelpText="{Binding Path}"
                                    Foreground="{DynamicResource Ink3}" TextTrimming="CharacterEllipsis"/>
                       </StackPanel>
                       <Button Grid.Column="1" Content="Open" Padding="12,3" FontSize="12"
+                              AutomationProperties.Name="{Binding Name, StringFormat='Open {0}'}"
                               Command="{Binding $parent[ItemsControl].((vm:SetupViewModel)DataContext).OpenSavedCommand}"
                               CommandParameter="{Binding}"/>
                       <Button Grid.Column="2" Content="Forget" Padding="10,3" FontSize="12"
+                              AutomationProperties.Name="{Binding Name, StringFormat='Forget {0}'}"
+                              ToolTip.Tip="Takes it off this list. The file itself is not touched."
                               Command="{Binding $parent[ItemsControl].((vm:SetupViewModel)DataContext).ForgetCommand}"
                               CommandParameter="{Binding}"/>
                     </Grid>
@@ -70,15 +87,15 @@
             </ItemsControl>
           </StackPanel>
 
-          <StackPanel Orientation="Horizontal" Spacing="9">
+          <WrapPanel Orientation="Horizontal" ItemSpacing="9" LineSpacing="9">
             <Button Classes="primary" Content="Start a new list…" Command="{Binding NewDatabaseCommand}"
                     IsVisible="{Binding CanBrowseForDatabase}"/>
             <Button Content="Open a list from a file…" Command="{Binding OpenDatabaseCommand}"
                     IsVisible="{Binding CanBrowseForDatabase}"/>
-            <Button Content="Back up this one" Command="{Binding BackUpNowCommand}"/>
-          </StackPanel>
-          <TextBlock Text="{Binding BackupStatus}" FontSize="12.5" TextWrapping="Wrap"
-                     Foreground="{DynamicResource Ink2}"/>
+            <Button Content="Back up this one" Command="{Binding BackUpNowCommand}" IsVisible="{Binding HasList}"/>
+          </WrapPanel>
+          <TextBlock Classes="para status" Text="{Binding BackupStatus}" Foreground="{DynamicResource Ink2}"
+                     IsVisible="{Binding BackupStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
 
           <TextBlock TextWrapping="Wrap" FontSize="13" FontWeight="SemiBold"
                      Foreground="{DynamicResource Ink}"
@@ -104,23 +121,23 @@
       </StackPanel>
     </Border>
 
-    <!-- Who this is from -->
+    <!-- About you: who this is from, and where tests go. Kept as it is typed. -->
     <Border Classes="card" Margin="0,14,0,0" Padding="0">
       <StackPanel>
         <Border Background="{DynamicResource Surface2}" Padding="15,13"
                 BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
           <StackPanel Spacing="1">
-            <TextBlock Text="Who these messages are from" FontWeight="SemiBold" FontSize="14"
+            <TextBlock Text="About you" FontWeight="SemiBold" FontSize="14"
                        Foreground="{DynamicResource Ink}"/>
-            <TextBlock Text="Yours Truly sends as you, not as an organisation — so every message says who it is from"
-                       FontSize="12" Foreground="{DynamicResource Ink3}"/>
+            <TextBlock Text="Yours Truly sends as you, not as an organisation. Everything here is kept as you type it."
+                       FontSize="12" Foreground="{DynamicResource Ink3}" TextWrapping="Wrap"/>
           </StackPanel>
         </Border>
         <StackPanel Margin="15" Spacing="12">
           <StackPanel Spacing="6">
             <TextBlock Classes="eyebrow" Text="YOUR SIGNATURE"/>
             <TextBox Text="{Binding Signature}" AcceptsReturn="True" Height="66" TextWrapping="Wrap"
-                     MaxLength="{Binding SignatureMaxLength}"
+                     MaxLength="{Binding SignatureMaxLength}" AutomationProperties.Name="Your signature"
                      PlaceholderText="Your name, and anything else that tells them it is you"/>
           </StackPanel>
           <Border Background="{DynamicResource Surface2}" CornerRadius="8" Padding="12,10"
@@ -133,6 +150,26 @@
           </Border>
           <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource Ink2}"
                      Text="A text from a number nobody recognises gets ignored, or reported as spam. A signed one gets answered — so put whatever makes people know it is you. If you sign off in your own words at the end of a message, Yours Truly leaves it alone rather than signing it twice."/>
+
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+            <StackPanel Grid.Column="0" Spacing="6">
+              <TextBlock Classes="eyebrow" Text="YOUR MOBILE"/>
+              <TextBox Text="{Binding TestNumber}" Classes="mono" PlaceholderText="+14355550164"
+                       AutomationProperties.Name="Your mobile"/>
+              <TextBlock Classes="para" FontSize="12" Foreground="{DynamicResource Ink3}"
+                         Text="Where every Test button sends, so you can check things work without messaging anybody else."/>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="6">
+              <TextBlock Classes="eyebrow" Text="YOUR AREA CODE (FOR NUMBERS PRINTED WITHOUT ONE)"
+                         TextWrapping="Wrap"/>
+              <TextBox Text="{Binding AreaCode}" Classes="mono" MaxLength="3" PlaceholderText="435"
+                       AutomationProperties.Name="Your area code, for numbers printed without one"/>
+              <TextBlock Classes="para alert" FontSize="12" Text="{Binding AreaCodeProblem}"
+                         IsVisible="{Binding HasAreaCodeProblem}" Foreground="{DynamicResource Crit}"/>
+              <TextBlock Classes="para" FontSize="12" Foreground="{DynamicResource Ink3}"
+                         Text="Some files print local numbers with seven digits. Yours Truly puts this in front of them, and says so beside each one. Leave it empty and such numbers are not used."/>
+            </StackPanel>
+          </Grid>
         </StackPanel>
       </StackPanel>
     </Border>
@@ -142,17 +179,18 @@
       <StackPanel>
         <Border Background="{DynamicResource Surface2}" Padding="15,13"
                 BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
-          <Grid ColumnDefinitions="*,Auto">
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
             <StackPanel Grid.Column="0" Spacing="1">
               <TextBlock Text="Email" FontWeight="SemiBold" FontSize="14"
                          Foreground="{DynamicResource Ink}"/>
-              <TextBlock Text="Sends through your own Gmail — free, up to about 500 a day"
-                         FontSize="12" Foreground="{DynamicResource Ink3}"/>
+              <TextBlock Text="Gmail or Google Workspace only, for now — free, up to about 500 a day"
+                         FontSize="12" Foreground="{DynamicResource Ink3}" TextWrapping="Wrap"/>
             </StackPanel>
-            <Border Grid.Column="1" CornerRadius="20" Padding="10,4" VerticalAlignment="Center"
-                    Background="{DynamicResource GoodSoft}" IsVisible="{Binding EmailOk}">
-              <TextBlock Text="It works" FontSize="12" FontWeight="SemiBold"
-                         Foreground="{DynamicResource Good}"/>
+            <Border Grid.Column="1" Classes="pill" Background="{DynamicResource WarnSoft}" IsVisible="{Binding EmailUnsaved}">
+              <TextBlock Text="Not saved yet" Foreground="{DynamicResource Warn}"/>
+            </Border>
+            <Border Grid.Column="2" Classes="pill" Background="{DynamicResource GoodSoft}" IsVisible="{Binding EmailOk}">
+              <TextBlock Text="It works" Foreground="{DynamicResource Good}"/>
             </Border>
           </Grid>
         </Border>
@@ -160,17 +198,18 @@
           <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
             <StackPanel Grid.Column="0" Spacing="6">
               <TextBlock Classes="eyebrow" Text="YOUR GMAIL ADDRESS"/>
-              <TextBox Text="{Binding EmailAddress}" PlaceholderText="you@gmail.com"/>
+              <TextBox Text="{Binding EmailAddress}" PlaceholderText="you@gmail.com"
+                       AutomationProperties.Name="Your Gmail address"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Spacing="6">
               <TextBlock Classes="eyebrow" Text="APP PASSWORD"/>
-              <TextBox Text="{Binding AppPassword}" PasswordChar="•"
+              <TextBox Text="{Binding AppPassword}" PasswordChar="•" AutomationProperties.Name="App password"
                        PlaceholderText="16 letters from Google"/>
             </StackPanel>
           </Grid>
           <StackPanel Spacing="6">
             <TextBlock Classes="eyebrow" Text="NAME PEOPLE SEE (OPTIONAL)"/>
-            <TextBox Text="{Binding DisplayName}"
+            <TextBox Text="{Binding DisplayName}" AutomationProperties.Name="Name people see"
                      PlaceholderText="Blank uses the name from your signature"/>
           </StackPanel>
 
@@ -179,63 +218,11 @@
                        Text="An app password is not your Gmail password. In your Google Account open Security, turn on 2-Step Verification if it is off, then choose App passwords and make one for Yours Truly."/>
           </Border>
 
-          <StackPanel Orientation="Horizontal" Spacing="9">
-            <Button Content="Send myself a test email" Command="{Binding TestEmailCommand}"
-                    IsEnabled="{Binding !EmailBusy}"/>
-          </StackPanel>
-          <TextBlock Text="{Binding EmailStatus}" TextWrapping="Wrap" FontSize="12.5"
-                     Foreground="{DynamicResource Ink2}"/>
-        </StackPanel>
-      </StackPanel>
-    </Border>
-
-    <!-- Twilio account: needed for calls always, and for texts unless a phone sends them -->
-    <Border Classes="card" Margin="0,14,0,0" Padding="0">
-      <StackPanel>
-        <Border Background="{DynamicResource Surface2}" Padding="15,13"
-                BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
-          <Grid ColumnDefinitions="*,Auto">
-            <StackPanel Grid.Column="0" Spacing="1">
-              <TextBlock Text="Twilio account" FontWeight="SemiBold" FontSize="14"
-                         Foreground="{DynamicResource Ink}"/>
-              <TextBlock Text="{Binding TwilioPurpose}" FontSize="12"
-                         Foreground="{DynamicResource Ink3}" TextWrapping="Wrap"/>
-            </StackPanel>
-            <Border Grid.Column="1" CornerRadius="20" Padding="10,4" VerticalAlignment="Center"
-                    Background="{DynamicResource GoodSoft}" IsVisible="{Binding TwilioOk}">
-              <TextBlock Text="It works" FontSize="12" FontWeight="SemiBold"
-                         Foreground="{DynamicResource Good}"/>
-            </Border>
-          </Grid>
-        </Border>
-        <StackPanel Margin="15" Spacing="12">
-          <Grid ColumnDefinitions="*,*" ColumnSpacing="12" RowDefinitions="Auto,Auto" RowSpacing="12">
-            <StackPanel Grid.Row="0" Grid.Column="0" Spacing="6">
-              <TextBlock Classes="eyebrow" Text="ACCOUNT SID"/>
-              <TextBox Text="{Binding AccountSid}" Classes="mono" PlaceholderText="AC…"/>
-            </StackPanel>
-            <StackPanel Grid.Row="0" Grid.Column="1" Spacing="6">
-              <TextBlock Classes="eyebrow" Text="AUTH TOKEN"/>
-              <TextBox Text="{Binding AuthToken}" PasswordChar="•"/>
-            </StackPanel>
-            <StackPanel Grid.Row="1" Grid.Column="0" Spacing="6">
-              <TextBlock Classes="eyebrow" Text="YOUR TWILIO NUMBER"/>
-              <TextBox Text="{Binding FromNumber}" Classes="mono" PlaceholderText="+14355550188"/>
-            </StackPanel>
-            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6">
-              <TextBlock Classes="eyebrow" Text="YOUR OWN MOBILE (FOR TESTS)"/>
-              <TextBox Text="{Binding TestNumber}" Classes="mono" PlaceholderText="+14355550164"/>
-            </StackPanel>
-          </Grid>
-          <Border Background="{DynamicResource AccentSoft}" CornerRadius="8" Padding="12,10">
-            <StackPanel Spacing="8">
-              <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource AccentInk}"
-                         Text="The Account SID and Auth Token are both on the front page of the Twilio console, under Account info — the token is hidden until you ask to see it. Your Twilio number is one you have bought there, written in full with its country code. Your own mobile is where the Test buttons send, so you can check all of this without messaging anybody else."/>
-              <HyperlinkButton Content="Open the Twilio console" Padding="0" FontSize="12.5"
-                               NavigateUri="https://console.twilio.com"/>
-            </StackPanel>
-          </Border>
-
+          <Button Content="Send myself a test email" Command="{Binding TestEmailCommand}" HorizontalAlignment="Left"
+                  IsEnabled="{Binding !EmailBusy}"/>
+          <TextBlock Classes="result" Classes.passed="{Binding EmailOk}" Classes.failed="{Binding EmailFailed}"
+                     Text="{Binding EmailStatus}"
+                     IsVisible="{Binding EmailStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
         </StackPanel>
       </StackPanel>
     </Border>
@@ -245,12 +232,20 @@
       <StackPanel>
         <Border Background="{DynamicResource Surface2}" Padding="15,13"
                 BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
-          <StackPanel Spacing="1">
-            <TextBlock Text="Text messages" FontWeight="SemiBold" FontSize="14"
-                       Foreground="{DynamicResource Ink}"/>
-            <TextBlock Text="Through a service, or from your own phone" FontSize="12"
-                       Foreground="{DynamicResource Ink3}"/>
-          </StackPanel>
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <StackPanel Grid.Column="0" Spacing="1">
+              <TextBlock Text="Text messages" FontWeight="SemiBold" FontSize="14"
+                         Foreground="{DynamicResource Ink}"/>
+              <TextBlock Text="Through a service, or from your own phone" FontSize="12"
+                         Foreground="{DynamicResource Ink3}"/>
+            </StackPanel>
+            <Border Grid.Column="1" Classes="pill" Background="{DynamicResource WarnSoft}" IsVisible="{Binding TextsUnsaved}">
+              <TextBlock Text="Not saved yet" Foreground="{DynamicResource Warn}"/>
+            </Border>
+            <Border Grid.Column="2" Classes="pill" Background="{DynamicResource GoodSoft}" IsVisible="{Binding TextOk}">
+              <TextBlock Text="It works" Foreground="{DynamicResource Good}"/>
+            </Border>
+          </Grid>
         </Border>
         <StackPanel Margin="15" Spacing="12">
           <StackPanel Spacing="7">
@@ -284,26 +279,13 @@
           <StackPanel Spacing="12" IsVisible="{Binding UseTwilioForText}">
             <Border Background="{DynamicResource AccentSoft}" CornerRadius="8" Padding="12,10">
               <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource AccentInk}"
-                         Text="Texting everyone costs a few dollars, plus about $1.15 a month for the number. Twilio bills only what you send."/>
+                         Text="Texting everyone costs a few dollars, plus about $1.15 a month for the number. Twilio bills only what you send. The account details go in the Twilio card further down."/>
             </Border>
             <Border Background="{DynamicResource Surface2}" CornerRadius="8" Padding="12,10"
                     BorderBrush="{DynamicResource Line}" BorderThickness="1">
               <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource Ink2}"
                          Text="A service cannot text from your own mobile number — carriers do not allow it. Choose a Twilio number in your area code so it reads as local, and set that number to forward replies to your phone. If you would rather messages genuinely came from your own number, pick one of the phone options above instead."/>
             </Border>
-            <StackPanel Spacing="6">
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Grid.Column="0" Classes="eyebrow" Text="MESSAGING SERVICE (OPTIONAL — TURNS TEXTS INTO RCS)"/>
-                <Border Grid.Column="1" CornerRadius="20" Padding="9,2" VerticalAlignment="Center"
-                        Background="{DynamicResource GoodSoft}" IsVisible="{Binding SendsRichText}">
-                  <TextBlock Text="RCS on" FontSize="11" FontWeight="SemiBold"
-                             Foreground="{DynamicResource Good}"/>
-                </Border>
-              </Grid>
-              <TextBox Text="{Binding MessagingServiceSid}" Classes="mono" PlaceholderText="MG…"/>
-              <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource Ink3}"
-                         Text="Leave empty and texts go out as ordinary SMS. Paste a Twilio Messaging Service with an RCS sender on it and phones that support RCS get a named sender instead of an unknown number, while everyone else still gets the same SMS."/>
-            </StackPanel>
           </StackPanel>
 
           <!-- iPhone only -->
@@ -326,12 +308,12 @@
             <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
               <StackPanel Grid.Column="0" Spacing="6">
                 <TextBlock Classes="eyebrow" Text="YOUR MAC'S ADDRESS"/>
-                <TextBox Text="{Binding MacRelayAddress}" Classes="mono"
+                <TextBox Text="{Binding MacRelayAddress}" Classes="mono" AutomationProperties.Name="Your Mac's address"
                          PlaceholderText="http://office-mac:47474"/>
               </StackPanel>
               <StackPanel Grid.Column="1" Spacing="6">
                 <TextBlock Classes="eyebrow" Text="KEY"/>
-                <TextBox Text="{Binding MacRelayKey}" Classes="mono" PasswordChar="•"
+                <TextBox Text="{Binding MacRelayKey}" Classes="mono" PasswordChar="•" AutomationProperties.Name="Your Mac's key"
                          PlaceholderText="XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"/>
               </StackPanel>
             </Grid>
@@ -350,12 +332,13 @@
             <Grid ColumnDefinitions="*,*" ColumnSpacing="12" RowDefinitions="Auto" RowSpacing="10">
               <StackPanel Grid.Column="0" Spacing="6">
                 <TextBlock Classes="eyebrow" Text="YOUR MAC'S ADDRESS IN BLUEBUBBLES"/>
-                <TextBox Text="{Binding BlueBubblesUrl}" Classes="mono"
+                <TextBox Text="{Binding BlueBubblesUrl}" Classes="mono" AutomationProperties.Name="Your Mac's address in BlueBubbles"
                          PlaceholderText="http://office-mac:1234"/>
               </StackPanel>
               <StackPanel Grid.Column="1" Spacing="6">
                 <TextBlock Classes="eyebrow" Text="SERVER PASSWORD"/>
-                <TextBox Text="{Binding BlueBubblesPassword}" PasswordChar="•"/>
+                <TextBox Text="{Binding BlueBubblesPassword}" PasswordChar="•"
+                         AutomationProperties.Name="BlueBubbles server password"/>
               </StackPanel>
             </Grid>
           </StackPanel>
@@ -364,29 +347,30 @@
           <StackPanel Spacing="9" IsVisible="{Binding UseAndroid}">
             <Border Background="{DynamicResource WarnSoft}" CornerRadius="8" Padding="12,10">
               <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource Warn}"
-                         Text="Install SMS Gateway for Android on your phone, turn on Local Server, and press Offline to start it. The app then shows an address and a username and password — copy them here. The phone must be awake and on the same Wi-Fi as this computer. Replies arrive in your own Messages app. Keep it to a few dozen at a time, as above."/>
+                         Text="Install SMS Gateway for Android on your phone, turn on Local Server, and press Offline to start it. The app then shows an address and a username and password — copy them here. The phone must be awake and on the same Wi-Fi as this computer, and that Wi-Fi should be one you trust, such as your own at home: anybody else on it could reach the phone too. Replies arrive in your own Messages app. Keep it to a few dozen at a time, as above."/>
             </Border>
             <Grid ColumnDefinitions="*,*" ColumnSpacing="12" RowDefinitions="Auto,Auto" RowSpacing="10">
               <StackPanel Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Spacing="6">
                 <TextBlock Classes="eyebrow" Text="YOUR PHONE'S ADDRESS"/>
-                <TextBox Text="{Binding GatewayUrl}" Classes="mono"
+                <TextBox Text="{Binding GatewayUrl}" Classes="mono" AutomationProperties.Name="Your phone's address"
                          PlaceholderText="http://192.168.1.44:8080"/>
               </StackPanel>
               <StackPanel Grid.Row="1" Grid.Column="0" Spacing="6">
                 <TextBlock Classes="eyebrow" Text="USERNAME"/>
-                <TextBox Text="{Binding GatewayUser}" Classes="mono"/>
+                <TextBox Text="{Binding GatewayUser}" Classes="mono" AutomationProperties.Name="SMS Gateway username"/>
               </StackPanel>
               <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6">
                 <TextBlock Classes="eyebrow" Text="PASSWORD"/>
-                <TextBox Text="{Binding GatewayPassword}" PasswordChar="•"/>
+                <TextBox Text="{Binding GatewayPassword}" PasswordChar="•" AutomationProperties.Name="SMS Gateway password"/>
               </StackPanel>
             </Grid>
           </StackPanel>
 
           <Button Content="{Binding TestTextLabel}" HorizontalAlignment="Left"
                   Command="{Binding TestTextCommand}" IsEnabled="{Binding !TwilioBusy}"/>
-          <TextBlock Text="{Binding TextStatus}" TextWrapping="Wrap" FontSize="12.5"
-                     Foreground="{DynamicResource Ink2}" IsVisible="{Binding TextStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+          <TextBlock Classes="result" Classes.passed="{Binding TextOk}" Classes.failed="{Binding TextFailed}"
+                     Text="{Binding TextStatus}"
+                     IsVisible="{Binding TextStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
         </StackPanel>
       </StackPanel>
     </Border>
@@ -401,12 +385,10 @@
               <TextBlock Text="Let my other computers text through this Mac" FontWeight="SemiBold" FontSize="14"
                          Foreground="{DynamicResource Ink}"/>
               <TextBlock Text="So Yours Truly on Windows, Linux or another Mac can send from your iPhone's number"
-                         FontSize="12" Foreground="{DynamicResource Ink3}"/>
+                         FontSize="12" Foreground="{DynamicResource Ink3}" TextWrapping="Wrap"/>
             </StackPanel>
-            <Border Grid.Column="1" CornerRadius="20" Padding="10,4" VerticalAlignment="Center"
-                    Background="{DynamicResource GoodSoft}" IsVisible="{Binding RelayOn}">
-              <TextBlock Text="On" FontSize="12" FontWeight="SemiBold"
-                         Foreground="{DynamicResource Good}"/>
+            <Border Grid.Column="1" Classes="pill" Background="{DynamicResource GoodSoft}" IsVisible="{Binding RelayOn}">
+              <TextBlock Text="On" Foreground="{DynamicResource Good}"/>
             </Border>
           </Grid>
         </Border>
@@ -455,8 +437,8 @@
             </StackPanel>
           </StackPanel>
 
-          <TextBlock Text="{Binding RelayStatus}" TextWrapping="Wrap" FontSize="12.5"
-                     Foreground="{DynamicResource Ink2}"/>
+          <TextBlock Classes="result" Classes.failed="{Binding RelayFailed}" Text="{Binding RelayStatus}"
+                     IsVisible="{Binding RelayStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
         </StackPanel>
       </StackPanel>
     </Border>
@@ -470,25 +452,93 @@
             <StackPanel Grid.Column="0" Spacing="1">
               <TextBlock Text="Phone calls" FontWeight="SemiBold" FontSize="14"
                          Foreground="{DynamicResource Ink}"/>
-              <TextBlock Text="Always through Twilio, playing a recording of your own voice"
-                         FontSize="12" Foreground="{DynamicResource Ink3}"/>
+              <TextBlock Text="Always through Twilio — your message read aloud, or in your own recorded voice"
+                         FontSize="12" Foreground="{DynamicResource Ink3}" TextWrapping="Wrap"/>
             </StackPanel>
-
+            <Border Grid.Column="1" Classes="pill" Background="{DynamicResource GoodSoft}" IsVisible="{Binding CallOk}">
+              <TextBlock Text="It works" Foreground="{DynamicResource Good}"/>
+            </Border>
           </Grid>
         </Border>
         <StackPanel Margin="15" Spacing="12">
           <Border Background="{DynamicResource ChVoiceSoft}" CornerRadius="8" Padding="12,10">
             <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource ChVoice}"
-                       Text="People who prefer a call hear the message itself — either read aloud, or in your own voice if you record it. Both are chosen on the Send screen, per message, because the message is the script. Calls use the Twilio account above even when your texts come from your own phone, and a verified caller ID there makes them show your real number."/>
+                       Text="People who prefer a phone call hear the message itself — read aloud by a computer voice, or in your own voice if you record it. Both are chosen on the Send screen, per message, because the message is the script. Calls use the Twilio account below even when your texts come from your own phone. Calls show your Twilio number; if you prove to Twilio that your own mobile is yours, they can show that instead."/>
           </Border>
           <Button Content="Call me to check this works" HorizontalAlignment="Left"
                   Command="{Binding TestCallCommand}" IsEnabled="{Binding !TwilioBusy}"/>
-          <TextBlock Text="{Binding CallStatus}" TextWrapping="Wrap" FontSize="12.5"
-                     Foreground="{DynamicResource Ink2}" IsVisible="{Binding CallStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+          <TextBlock Classes="result" Classes.passed="{Binding CallOk}" Classes.failed="{Binding CallFailed}"
+                     Text="{Binding CallStatus}"
+                     IsVisible="{Binding CallStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
         </StackPanel>
       </StackPanel>
     </Border>
 
+    <!-- Twilio account: needed for calls always, and for texts when Twilio sends them.
+         After the two cards that use it, so nobody fills it in who does not need to. -->
+    <Border Classes="card" Margin="0,14,0,0" Padding="0">
+      <StackPanel>
+        <Border Background="{DynamicResource Surface2}" Padding="15,13"
+                BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <StackPanel Grid.Column="0" Spacing="1">
+              <TextBlock Text="Twilio account" FontWeight="SemiBold" FontSize="14"
+                         Foreground="{DynamicResource Ink}"/>
+              <TextBlock Text="Only needed for phone calls, or for texting through Twilio" FontSize="12"
+                         Foreground="{DynamicResource Ink3}" TextWrapping="Wrap"/>
+              <TextBlock Text="{Binding TwilioPurpose}" FontSize="12"
+                         Foreground="{DynamicResource Ink3}" TextWrapping="Wrap"/>
+            </StackPanel>
+            <Border Grid.Column="1" Classes="pill" Background="{DynamicResource WarnSoft}" IsVisible="{Binding TwilioUnsaved}">
+              <TextBlock Text="Not saved yet" Foreground="{DynamicResource Warn}"/>
+            </Border>
+            <Border Grid.Column="2" Classes="pill" Background="{DynamicResource GoodSoft}" IsVisible="{Binding TwilioOk}">
+              <TextBlock Text="It works" Foreground="{DynamicResource Good}"/>
+            </Border>
+          </Grid>
+        </Border>
+        <StackPanel Margin="15" Spacing="12">
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="12" RowDefinitions="Auto,Auto" RowSpacing="12">
+            <StackPanel Grid.Row="0" Grid.Column="0" Spacing="6">
+              <TextBlock Classes="eyebrow" Text="ACCOUNT SID"/>
+              <TextBox Text="{Binding AccountSid}" Classes="mono" PlaceholderText="AC…"
+                       AutomationProperties.Name="Twilio account SID"/>
+            </StackPanel>
+            <StackPanel Grid.Row="0" Grid.Column="1" Spacing="6">
+              <TextBlock Classes="eyebrow" Text="AUTH TOKEN"/>
+              <TextBox Text="{Binding AuthToken}" PasswordChar="•" AutomationProperties.Name="Twilio auth token"/>
+            </StackPanel>
+            <StackPanel Grid.Row="1" Grid.Column="0" Spacing="6">
+              <TextBlock Classes="eyebrow" Text="YOUR TWILIO NUMBER"/>
+              <TextBox Text="{Binding FromNumber}" Classes="mono" PlaceholderText="+14355550188"
+                       AutomationProperties.Name="Your Twilio number"/>
+            </StackPanel>
+            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="6" IsVisible="{Binding UseTwilioForText}">
+              <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Grid.Column="0" Classes="eyebrow" Text="MESSAGING SERVICE (OPTIONAL — FOR RCS)"
+                           TextWrapping="Wrap"/>
+                <Border Grid.Column="1" Classes="pill" Padding="9,2"
+                        Background="{DynamicResource GoodSoft}" IsVisible="{Binding SendsRichText}">
+                  <TextBlock Text="RCS on" Foreground="{DynamicResource Good}"/>
+                </Border>
+              </Grid>
+              <TextBox Text="{Binding MessagingServiceSid}" Classes="mono" PlaceholderText="MG…"
+                       AutomationProperties.Name="Twilio messaging service, optional"/>
+            </StackPanel>
+          </Grid>
+          <TextBlock Classes="para" FontSize="12" Foreground="{DynamicResource Ink3}" IsVisible="{Binding UseTwilioForText}"
+                     Text="Leave the messaging service empty and texts go out as ordinary SMS. Paste a Twilio Messaging Service with an RCS sender on it and phones that support RCS get a named sender instead of an unknown number, while everyone else still gets the same SMS."/>
+          <Border Background="{DynamicResource AccentSoft}" CornerRadius="8" Padding="12,10">
+            <StackPanel Spacing="8">
+              <TextBlock TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource AccentInk}"
+                         Text="The Account SID and Auth Token are both on the front page of the Twilio console, under Account info — the token is hidden until you ask to see it. Your Twilio number is one you have bought there, written in full with its country code."/>
+              <HyperlinkButton Content="Open the Twilio console" Padding="0" FontSize="12.5"
+                               NavigateUri="https://console.twilio.com"/>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </StackPanel>
+    </Border>
 
     <!-- How it looks -->
     <Border Classes="card" Margin="0,14,0,0" Padding="0">
@@ -502,14 +552,26 @@
                        FontSize="12" Foreground="{DynamicResource Ink3}"/>
           </StackPanel>
         </Border>
-        <StackPanel Margin="15" Spacing="7">
-          <RadioButton GroupName="appearance" IsChecked="{Binding LooksLikeComputer}"
-                       Content="The same as this computer" FontSize="13"/>
-          <RadioButton GroupName="appearance" IsChecked="{Binding LooksLight}"
-                       Content="Light" FontSize="13"/>
-          <RadioButton GroupName="appearance" IsChecked="{Binding LooksDark}"
-                       Content="Dark" FontSize="13"/>
-        </StackPanel>
+        <Grid Margin="15" ColumnDefinitions="*,*" ColumnSpacing="16">
+          <StackPanel Grid.Column="0" Spacing="7">
+            <TextBlock Classes="eyebrow" Text="COLOURS"/>
+            <RadioButton GroupName="appearance" IsChecked="{Binding LooksLikeComputer}"
+                         Content="The same as this computer" FontSize="13"/>
+            <RadioButton GroupName="appearance" IsChecked="{Binding LooksLight}"
+                         Content="Light" FontSize="13"/>
+            <RadioButton GroupName="appearance" IsChecked="{Binding LooksDark}"
+                         Content="Dark" FontSize="13"/>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Spacing="7">
+            <TextBlock Classes="eyebrow" Text="TEXT SIZE"/>
+            <RadioButton GroupName="textsize" IsChecked="{Binding TextNormal}"
+                         Content="Normal" FontSize="13"/>
+            <RadioButton GroupName="textsize" IsChecked="{Binding TextLarger}"
+                         Content="Larger" FontSize="14.5"/>
+            <RadioButton GroupName="textsize" IsChecked="{Binding TextLargest}"
+                         Content="Largest" FontSize="16"/>
+          </StackPanel>
+        </Grid>
       </StackPanel>
     </Border>
 
@@ -536,8 +598,7 @@
             <Button Classes="primary" Content="Restart and install"
                     Command="{Binding RestartToUpdateCommand}" IsVisible="{Binding UpdateReady}"/>
           </StackPanel>
-          <TextBlock Text="{Binding UpdateStatus}" TextWrapping="Wrap" FontSize="12.5"
-                     Foreground="{DynamicResource Ink2}"/>
+          <TextBlock Classes="para status" Text="{Binding UpdateStatus}" Foreground="{DynamicResource Ink2}"/>
         </StackPanel>
       </StackPanel>
     </Border>
@@ -566,8 +627,43 @@
             <Button Content="Copy the recent log" Command="{Binding CopyLogCommand}"
                     IsVisible="{Binding CanCopyLog}"/>
           </StackPanel>
-          <TextBlock Text="{Binding LogStatus}" FontSize="12.5" TextWrapping="Wrap"
-                     Foreground="{DynamicResource Good}"/>
+          <TextBlock Classes="para status" Text="{Binding LogStatus}" Foreground="{DynamicResource Good}"/>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <!-- Taking it all off this computer. Last, and red, and asked twice. -->
+    <Border Classes="card notice privacy" Margin="0,14,0,0" Padding="0" BorderThickness="3,1,1,1">
+      <StackPanel>
+        <Border Background="{DynamicResource Surface2}" Padding="15,13"
+                BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+          <StackPanel Spacing="1">
+            <TextBlock Text="Leaving this computer" FontWeight="SemiBold" FontSize="14"
+                       Foreground="{DynamicResource Ink}"/>
+            <TextBlock Text="For when you give the computer away, or stop using Yours Truly on it"
+                       FontSize="12" Foreground="{DynamicResource Ink3}" TextWrapping="Wrap"/>
+          </StackPanel>
+        </Border>
+        <StackPanel Margin="15" Spacing="12">
+          <TextBlock Classes="para" Foreground="{DynamicResource Ink2}"
+                     Text="Takes your email and texting accounts and their passwords, your settings, the log and any unsent drafts off this computer. Your lists and their backups are your own files and stay exactly where they are — delete those yourself if you mean to."/>
+          <Button Classes="danger" Content="Remove my accounts and settings from this computer…"
+                  HorizontalAlignment="Left" Command="{Binding StartRemovingCommand}"
+                  IsVisible="{Binding !ConfirmingRemoval}"/>
+          <Border Classes="notice privacy" IsVisible="{Binding ConfirmingRemoval}">
+            <StackPanel Spacing="10">
+              <TextBlock Classes="para" FontWeight="SemiBold" Foreground="{DynamicResource Ink}"
+                         Text="Remove your accounts, passwords and settings from this computer? This cannot be undone: you would type them in again to send anything."/>
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Classes="danger" Content="Yes, remove them" Command="{Binding RemoveAccountsCommand}"/>
+                <Button Content="No, keep them" Command="{Binding KeepAccountsCommand}"
+                        IsCancel="{Binding ConfirmingRemoval}"
+                        views:FocusWhen.Open="{Binding ConfirmingRemoval}"/>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          <TextBlock Classes="para status" Text="{Binding RemovalStatus}" Foreground="{DynamicResource Ink}"
+                     IsVisible="{Binding RemovalStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
         </StackPanel>
       </StackPanel>
     </Border>
@@ -577,24 +673,25 @@
   <Border Grid.Row="1" Background="{DynamicResource Surface2}"
           BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="28,12">
     <Grid ColumnDefinitions="Auto,Auto,*">
-      <Button Grid.Column="0" Classes="primary" Content="Save" Command="{Binding SaveCommand}"/>
+      <Button Grid.Column="0" Classes="primary" Content="Save" Command="{Binding SaveCommand}"
+              ToolTip.Tip="Ctrl+S"/>
 
-      <Border Grid.Column="1" CornerRadius="20" Padding="10,4" Margin="12,0,0,0"
-              VerticalAlignment="Center" Background="{DynamicResource WarnSoft}"
+      <Border Grid.Column="1" Classes="pill" Margin="12,0,0,0" Background="{DynamicResource WarnSoft}"
               IsVisible="{Binding IsDirty}">
-        <TextBlock Text="Not saved yet" FontSize="12" FontWeight="SemiBold"
-                   Foreground="{DynamicResource Warn}"/>
+        <TextBlock Classes="status" Text="Not saved yet" Foreground="{DynamicResource Warn}"/>
       </Border>
-      <Border Grid.Column="1" CornerRadius="20" Padding="10,4" Margin="12,0,0,0"
-              VerticalAlignment="Center" Background="{DynamicResource GoodSoft}"
+      <Border Grid.Column="1" Classes="pill" Margin="12,0,0,0" Background="{DynamicResource GoodSoft}"
               IsVisible="{Binding !IsDirty}">
-        <TextBlock Text="Saved" FontSize="12" FontWeight="SemiBold"
-                   Foreground="{DynamicResource Good}"/>
+        <TextBlock Classes="status" Text="Saved" Foreground="{DynamicResource Good}"/>
       </Border>
 
-      <TextBlock Grid.Column="2" VerticalAlignment="Center" Margin="14,0,0,0" FontSize="12"
-                 TextWrapping="Wrap" Foreground="{DynamicResource Ink3}"
-                 Text="Pressing any Test button saves as well, so you never lose what you just typed."/>
+      <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="14,0,0,0">
+        <TextBlock FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Ink3}"
+                   Text="About you and how it looks are kept as you type. Account details wait for Save — or any Test button, which saves first."/>
+        <TextBlock Classes="alert" FontSize="12" TextWrapping="Wrap" Foreground="{DynamicResource Crit}"
+                   Text="{Binding SaveHint2}"
+                   IsVisible="{Binding SaveHint2, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+      </StackPanel>
     </Grid>
   </Border>
   </Grid>

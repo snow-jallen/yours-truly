@@ -177,7 +177,8 @@ explanation rather than failing once for every person.
 1. On the Mac, open **Messages** and make sure you are signed in.
 2. On the iPhone: **Settings → Apps → Messages → Text Message Forwarding**, and switch
    on the Mac. Without this, green-bubble texts to people without iMessage will not go.
-3. In Yours Truly, choose *From my iPhone* and press **Send myself a test text**.
+3. In Yours Truly, choose *From my iPhone, through the Messages app on this Mac* and press
+   **Text myself through Messages**.
 4. macOS will ask whether Yours Truly may control Messages. Say yes. If you miss the prompt,
    it is **System Settings → Privacy & Security → Automation → Yours Truly → Messages**.
 
@@ -189,7 +190,7 @@ Works from any computer — Yours Truly just makes a web request to your phone.
 2. Open it, switch **Local Server** on, and tap the **Offline** button to start it.
 3. The app shows an **address** (like `http://192.168.1.44:8080`) and a **username and
    password**. Copy all three into Yours Truly.
-4. Press **Send myself a test text**.
+4. Press **Text myself through my phone**.
 
 The phone must be awake and on the same Wi-Fi as the computer. Its address changes when
 it rejoins the network, so if sending stops working, check that first. In this mode
@@ -316,14 +317,15 @@ conflict on a database is not something you can merge by hand.
 
 Open Yours Truly and go to **Setup**.
 
-1. **Who these messages are from** — one box, and whatever you write in it goes on the
-   end of every message. Your name, and enough beside it that people know who you are:
-   that is what makes somebody trust a text from a number they do not recognise.
+1. **About you** — your signature, which goes on the end of every message (your name, and
+   enough beside it that people know who you are: that is what makes somebody trust a
+   text from a number they do not recognise), and **Your mobile**, which is where every
+   Test button sends. Both are kept as you type.
 2. **Email** — your Gmail address and the 16-letter app password from Part 1. Press
    **Send myself a test email**. It should arrive within a few seconds.
-3. **Text and voice** — the Account SID, Auth Token, your Twilio number, and your own
-   mobile number from Part 2. Press **Send myself a test text**.
-4. **Messaging Service** — only if you did Part 7. Otherwise leave it empty.
+3. **Twilio account** — the Account SID, Auth Token and your Twilio number from Part 2.
+   **Messaging Service** only if you did Part 7; otherwise leave it empty.
+4. **Text messages** — choose *Through Twilio* and press **Send myself a test text**.
 5. Press **Record my message** (Part 6), then **Call me and play the recording**.
 6. Press **Save**.
 

@@ -29,6 +29,13 @@ public sealed partial class SetupViewModel : ObservableObject
     private readonly IClipboardWriter? _clipboard;
     private readonly Action? _databaseChanged;
     private readonly Action<Appearance> _applyAppearance;
+    private readonly Action<TextSize> _applyTextSize;
+
+    /// <summary>Account details typed in but not saved, by settings file. The screens
+    /// are rebuilt whenever a different list is opened, and before this a half-typed
+    /// password vanished with them, silently. They are kept here until saved, and the
+    /// screen says "Not saved yet" about them when it is built again.</summary>
+    private static readonly Dictionary<string, AppSettings> Drafts = new(StringComparer.Ordinal);
 
     public SetupViewModel(
         AppServices services,
@@ -39,8 +46,10 @@ public sealed partial class SetupViewModel : ObservableObject
         IClipboardWriter? clipboard = null,
         IUpdates? updates = null,
         Action<Appearance>? applyAppearance = null,
-        IRelayAgent? relayAgent = null)
+        IRelayAgent? relayAgent = null,
+        Action<TextSize>? applyTextSize = null)
     {
+        _applyTextSize = applyTextSize ?? Looks.Apply;
         _relay = relayAgent ?? (OperatingSystem.IsMacOS() ? new LaunchAgentRelay() : new NoRelayAgent());
         _applyAppearance = applyAppearance ?? Looks.Apply;
         _services = services;
@@ -53,6 +62,9 @@ public sealed partial class SetupViewModel : ObservableObject
         _isMac = isMac ?? OperatingSystem.IsMacOS();
 
         var settings = store.Load();
+        _settingsProblem = (store as SettingsStore)?.Problem ?? services.SettingsProblem ?? "";
+        _areaCode = settings.DefaultAreaCode;
+        _textSize = settings.TextSize;
         _signature = settings.Signature;
         _emailAddress = settings.Email.Address;
         _appPassword = settings.Email.AppPassword;
@@ -86,6 +98,134 @@ public sealed partial class SetupViewModel : ObservableObject
         // no path at all.
         _saved = settings with { Lists = _lists, DatabasePath = services.DatabasePath ?? "" };
         if (_lists.Count != settings.Lists.Count) _store.Save(_saved);
+
+        if (Drafts.TryGetValue(store.Path, out var draft)) RestoreDraft(draft);
+    }
+
+    /// <summary>Puts back account details typed on an earlier copy of this screen and
+    /// never saved. Only the ones that wait for Save: everything else is kept as it is
+    /// typed, so is already on disk.</summary>
+    private void RestoreDraft(AppSettings draft)
+    {
+        EmailAddress = draft.Email.Address;
+        AppPassword = draft.Email.AppPassword;
+        DisplayName = draft.Email.DisplayName;
+        AccountSid = draft.Twilio.AccountSid;
+        AuthToken = draft.Twilio.AuthToken;
+        FromNumber = draft.Twilio.FromNumber;
+        MessagingServiceSid = draft.Twilio.MessagingServiceSid;
+        TextVia = draft.TextVia;
+        GatewayUrl = draft.AndroidGateway.BaseUrl;
+        GatewayUser = draft.AndroidGateway.Username;
+        GatewayPassword = draft.AndroidGateway.Password;
+        BlueBubblesUrl = draft.BlueBubbles.ServerUrl;
+        BlueBubblesPassword = draft.BlueBubbles.Password;
+        MacRelayAddress = draft.MacRelay.Address;
+        MacRelayKey = draft.MacRelay.Key;
+    }
+
+    // --- the settings file itself ------------------------------------------------------
+
+    /// <summary>Why the settings could not be read as they were, when they could not —
+    /// said at the top of this screen, because it is the screen whose contents went.</summary>
+    [ObservableProperty] private string _settingsProblem;
+
+    public bool HasSettingsProblem => SettingsProblem.Length > 0;
+
+    partial void OnSettingsProblemChanged(string value) => OnPropertyChanged(nameof(HasSettingsProblem));
+
+    // --- kept as it is typed ----------------------------------------------------------
+
+    /// <summary>How long typing has to pause before it is written down. Zero writes at
+    /// once, which is what the tests use.</summary>
+    public TimeSpan AutosaveDelay { get; init; } = TimeSpan.FromMilliseconds(600);
+
+    private int _autosaveVersion;
+    private bool _removed;
+
+    /// <summary>The signature, your own mobile, the area code, the list's name and how
+    /// the app looks are written down as they change: they are about you rather than
+    /// about an account, nothing has to be tested before they work, and losing one
+    /// because Save was never pressed would look like a fault.</summary>
+    private void Autosave()
+    {
+        if (AutosaveDelay <= TimeSpan.Zero) { SaveTheAutosaved(); return; }
+        var version = ++_autosaveVersion;
+        _ = SaveSoonAsync(version);
+    }
+
+    private async Task SaveSoonAsync(int version)
+    {
+        await Task.Delay(AutosaveDelay);
+        if (version == _autosaveVersion) SaveTheAutosaved();
+    }
+
+    private void SaveTheAutosaved()
+    {
+        if (_removed) return;
+        try
+        {
+            var now = Current;
+            _store.Save(WithTheAutosaved(_store.Load(), now));
+            _saved = WithTheAutosaved(_saved, now);
+            OnPropertyChanged(nameof(IsDirty));
+            OnPropertyChanged(nameof(SaveHint));
+        }
+        catch (Exception e)
+        {
+            Log.Failure("settings.autosave", e);
+            SaveHint2 = "Your last change could not be written down. Press Save to try again.";
+        }
+    }
+
+    /// <summary>A short line beside Save when writing something down failed.</summary>
+    [ObservableProperty] private string _saveHint2 = "";
+
+    private static AppSettings WithTheAutosaved(AppSettings into, AppSettings from) => into with
+    {
+        Signature = from.Signature,
+        Twilio = into.Twilio with { TestNumber = from.Twilio.TestNumber },
+        DefaultAreaCode = from.DefaultAreaCode,
+        Lists = from.Lists,
+        Appearance = from.Appearance,
+        TextSize = from.TextSize,
+    };
+
+    // --- your area code ---------------------------------------------------------------
+
+    /// <summary>Put in front of a number a file printed with seven digits. Empty until
+    /// the user says, because a guessed one sends texts to strangers.</summary>
+    [ObservableProperty] private string _areaCode;
+
+    public string AreaCodeProblem =>
+        AreaCode.Trim().Length == 0 || PhoneNumber.AreaCode(AreaCode) is not null
+            ? ""
+            : "An area code is three digits, such as 435.";
+
+    public bool HasAreaCodeProblem => AreaCodeProblem.Length > 0;
+
+    partial void OnAreaCodeChanged(string value)
+    {
+        OnPropertyChanged(nameof(AreaCodeProblem));
+        OnPropertyChanged(nameof(HasAreaCodeProblem));
+        if (!HasAreaCodeProblem) Autosave();
+    }
+
+    // --- text size ----------------------------------------------------------------------
+
+    [ObservableProperty] private TextSize _textSize;
+
+    public bool TextNormal { get => TextSize == TextSize.Normal; set { if (value) TextSize = TextSize.Normal; } }
+    public bool TextLarger { get => TextSize == TextSize.Larger; set { if (value) TextSize = TextSize.Larger; } }
+    public bool TextLargest { get => TextSize == TextSize.Largest; set { if (value) TextSize = TextSize.Largest; } }
+
+    partial void OnTextSizeChanged(TextSize value)
+    {
+        _applyTextSize(value);
+        SaveTheAutosaved();
+        Log.Record("settings.textsize", Log.Details(("size", value.ToString())));
+        foreach (var name in (string[])["TextNormal", "TextLarger", "TextLargest"])
+            OnPropertyChanged(name);
     }
 
     // --- the lists, and which one is open ----------------------------------------
@@ -124,6 +264,7 @@ public sealed partial class SetupViewModel : ObservableObject
         if (clean.Length == 0 || DatabasePath is null) return;
         Lists = [.. Lists.Select(l =>
             string.Equals(l.Path, DatabasePath, StringComparison.Ordinal) ? l with { Name = clean } : l)];
+        Autosave();
     }
 
     /// <summary>The saved lists with the open one certainly among them, so switching
@@ -169,8 +310,7 @@ public sealed partial class SetupViewModel : ObservableObject
     partial void OnAppearanceChanged(Appearance value)
     {
         _applyAppearance(value);
-        _saved = _saved with { Appearance = value };
-        _store.Save(_saved);
+        SaveTheAutosaved();
         Log.Record("settings.appearance", Log.Details(("appearance", value.ToString())));
         foreach (var name in (string[])["LooksLikeComputer", "LooksLight", "LooksDark"])
             OnPropertyChanged(name);
@@ -248,7 +388,11 @@ public sealed partial class SetupViewModel : ObservableObject
 
     public int SignatureMaxLength => Core.Domain.Signature.MaxLength;
 
-    partial void OnSignatureChanged(string value) => OnPropertyChanged(nameof(SignaturePreview));
+    partial void OnSignatureChanged(string value)
+    {
+        OnPropertyChanged(nameof(SignaturePreview));
+        Autosave();
+    }
 
     // --- email -------------------------------------------------------------------
     [ObservableProperty] private string _emailAddress;
@@ -269,8 +413,13 @@ public sealed partial class SetupViewModel : ObservableObject
     private void ForgetEmailTest()
     {
         EmailOk = false;
+        EmailFailed = false;
         EmailStatus = "";
     }
+
+    /// <summary>The last test said no. The line under the button goes red, so a failure
+    /// does not look like the same grey sentence as "Sending you a test…".</summary>
+    [ObservableProperty] private bool _emailFailed;
 
     // --- twilio ------------------------------------------------------------------
     [ObservableProperty] private string _accountSid;
@@ -366,7 +515,7 @@ public sealed partial class SetupViewModel : ObservableObject
 
     partial void OnTextViaChanged(TextTransport value)
     {
-        TextStatus = "";
+        ForgetTextTest();
         foreach (var name in (string[])
                  ["UseTwilioForText", "UseIphone", "UseAndroid", "UseBlueBubbles", "UseMacRelay", "TextRouteBlocked",
                   "TwilioPurpose", "TestTextLabel"])
@@ -385,7 +534,8 @@ public sealed partial class SetupViewModel : ObservableObject
     partial void OnTestNumberChanged(string value)
     {
         ForgetTwilioTest();
-        TextStatus = "";
+        ForgetTextTest();
+        Autosave();
     }
 
     // Any detail of the route texts take makes the last text test out of date.
@@ -402,10 +552,23 @@ public sealed partial class SetupViewModel : ObservableObject
     {
         TwilioOk = false;
         CallStatus = "";
-        if (TextVia == TextTransport.Twilio) TextStatus = "";
+        CallOk = CallFailed = false;
+        if (TextVia == TextTransport.Twilio) ForgetTextTest();
     }
 
-    private void ForgetTextTest() => TextStatus = "";
+    private void ForgetTextTest()
+    {
+        TextStatus = "";
+        TextOk = TextFailed = false;
+    }
+
+    /// <summary>Whether the last text test, by whichever route, got through — the "It
+    /// works" on the Text messages card. Every route has one, not only Twilio.</summary>
+    [ObservableProperty] private bool _textOk;
+    [ObservableProperty] private bool _textFailed;
+    [ObservableProperty] private bool _callOk;
+    [ObservableProperty] private bool _callFailed;
+    [ObservableProperty] private bool _relayFailed;
 
     /// <summary>What the last text test said, shown right under its button. It used to
     /// be shown in the Twilio card further up, which is nowhere near the button when
@@ -425,12 +588,28 @@ public sealed partial class SetupViewModel : ObservableObject
 
     public bool IsDirty => Current != _saved;
 
+    // Which cards hold something not saved yet, so the card says so rather than only
+    // the bar at the bottom.
+    public bool EmailUnsaved => Current.Email != _saved.Email;
+    public bool TwilioUnsaved =>
+        Current.Twilio with { TestNumber = "" } != _saved.Twilio with { TestNumber = "" };
+    public bool TextsUnsaved =>
+        Current.TextVia != _saved.TextVia
+        || Current.AndroidGateway != _saved.AndroidGateway
+        || Current.BlueBubbles != _saved.BlueBubbles
+        || Current.MacRelay != _saved.MacRelay;
+
     public string SaveHint => IsDirty
         ? "You have changes that are not saved yet."
         : "Everything here is saved.";
 
     private static readonly string[] NotWorthRechecking =
         [nameof(IsDirty), nameof(SaveHint), nameof(OtherLists), nameof(HasOtherLists),
+         nameof(EmailUnsaved), nameof(TwilioUnsaved), nameof(TextsUnsaved), nameof(SaveHint2),
+         nameof(EmailFailed), nameof(TextOk), nameof(TextFailed), nameof(CallOk), nameof(CallFailed),
+         nameof(RelayFailed), nameof(AreaCodeProblem), nameof(HasAreaCodeProblem), nameof(SettingsProblem),
+         nameof(HasSettingsProblem), nameof(ConfirmingRemoval), nameof(RemovalStatus),
+         nameof(TextNormal), nameof(TextLarger), nameof(TextLargest),
          nameof(EmailStatus), nameof(TextStatus), nameof(CallStatus),
          nameof(BackupStatus), nameof(EmailBusy), nameof(TwilioBusy), nameof(EmailOk), nameof(TwilioOk),
          nameof(TwilioPurpose), nameof(TestTextLabel), nameof(TextRouteBlocked),
@@ -443,15 +622,26 @@ public sealed partial class SetupViewModel : ObservableObject
     {
         base.OnPropertyChanged(e);
         if (e.PropertyName is null || NotWorthRechecking.Contains(e.PropertyName)) return;
+        Recheck();
+    }
+
+    private void Recheck()
+    {
         OnPropertyChanged(nameof(IsDirty));
         OnPropertyChanged(nameof(SaveHint));
+        OnPropertyChanged(nameof(EmailUnsaved));
+        OnPropertyChanged(nameof(TwilioUnsaved));
+        OnPropertyChanged(nameof(TextsUnsaved));
+        if (_saved is null) return;
+        if (IsDirty) Drafts[_store.Path] = Current;
+        else Drafts.Remove(_store.Path);
     }
 
     private void MarkSaved()
     {
         _saved = Current;
-        OnPropertyChanged(nameof(IsDirty));
-        OnPropertyChanged(nameof(SaveHint));
+        SaveHint2 = "";
+        Recheck();
     }
 
     private AppSettings Current => new()
@@ -459,6 +649,10 @@ public sealed partial class SetupViewModel : ObservableObject
         DatabasePath = DatabasePath ?? "",
         TextVia = TextVia,
         Appearance = Appearance,
+        TextSize = TextSize,
+        // Only a usable one: something half-typed is neither saved nor an unsaved change.
+        DefaultAreaCode = PhoneNumber.AreaCode(AreaCode)
+                          ?? (AreaCode.Trim().Length == 0 ? "" : _saved?.DefaultAreaCode ?? ""),
         AndroidGateway = new AndroidGatewaySettings
         {
             BaseUrl = GatewayUrl.Trim(),
@@ -524,6 +718,7 @@ public sealed partial class SetupViewModel : ObservableObject
             var sender = MessageSenders.Email(Current);
             var check = await sender.TestAsync("");
             EmailOk = check.Ok;
+            EmailFailed = !check.Ok;
             EmailStatus = check.Message;
             Log.Record("test.email", Log.Details(
                 ("ok", check.Ok), ("host", Current.EmailAs.Host),
@@ -545,6 +740,8 @@ public sealed partial class SetupViewModel : ObservableObject
             var check = await sender.TestAsync(
                 TextVia == TextTransport.Twilio ? "" : TestNumber.Trim());
             if (TextVia == TextTransport.Twilio) TwilioOk = check.Ok;
+            TextOk = check.Ok;
+            TextFailed = !check.Ok;
             TextStatus = check.Message;
             Log.Record("test.text", Log.Details(
                 ("ok", check.Ok), ("via", TextVia.ToString()),
@@ -565,6 +762,8 @@ public sealed partial class SetupViewModel : ObservableObject
             var sender = MessageSenders.Voice(Current);
             var check = await sender.TestAsync("");
             TwilioOk = check.Ok;
+            CallOk = check.Ok;
+            CallFailed = !check.Ok;
             CallStatus = check.Message;
         }
         finally { TwilioBusy = false; }
@@ -679,6 +878,7 @@ public sealed partial class SetupViewModel : ObservableObject
                 new MacRelaySettings { Address = $"http://localhost:{RelayProtocol.DefaultPort}", Key = RelayKey });
             var check = await sender.TestAsync(TestNumber.Trim());
             RelayStatus = check.Message;
+            RelayFailed = !check.Ok;
             Log.Record("test.relay", Log.Details(("ok", check.Ok), ("result", Redact.Failure(check.Message))));
         }
         finally { RelayBusy = false; }
@@ -694,7 +894,7 @@ public sealed partial class SetupViewModel : ObservableObject
 
     /// <summary>Opens one of the lists already known, from the list of them here.</summary>
     [RelayCommand]
-    private void OpenSaved(SavedList list) => Switch(list.Path, list.Name, existing: true);
+    private Task OpenSavedAsync(SavedList list) => SwitchAsync(list.Path, list.Name, existing: true);
 
     /// <summary>Takes a list off the switcher without touching the file. Forgetting
     /// where something is kept is not the same as deleting it, and this app should
@@ -716,12 +916,12 @@ public sealed partial class SetupViewModel : ObservableObject
         var path = existing ? await _databases.PickExistingAsync() : await _databases.PickNewAsync();
         if (path is null) return;
 
-        Switch(path, SavedList.NameFor(path), existing);
+        await SwitchAsync(path, SavedList.NameFor(path), existing);
     }
 
     /// <summary>The chosen file has to open as a the app list before it becomes the
     /// open one — finding out afterwards would mean the app is already pointed at it.</summary>
-    private void Switch(string path, string name, bool existing)
+    private async Task SwitchAsync(string path, string name, bool existing)
     {
         if (string.Equals(path, _services.DatabasePath, StringComparison.Ordinal))
         {
@@ -732,12 +932,20 @@ public sealed partial class SetupViewModel : ObservableObject
         var previous = ListName;
         try
         {
-            _services.SwitchTo(path);
+            // Off the UI thread: opening an older list upgrades it, which can take a moment.
+            await _services.SwitchToAsync(path);
+        }
+        catch (ListOpenException e)
+        {
+            Log.Failure("database.switch", e, Log.Details(("path", Redact.Path(path))));
+            // ListOpenException's message is written to be shown.
+            BackupStatus = $"That file could not be opened as a Yours Truly list, so nothing changed. {e.Message}";
+            return;
         }
         catch (Exception e)
         {
             Log.Failure("database.switch", e, Log.Details(("path", Redact.Path(path))));
-            BackupStatus = $"That file could not be opened as a Yours Truly list, so nothing changed. {e.Message}";
+            BackupStatus = "That file could not be opened as a Yours Truly list, so nothing changed. Check it is a list made by Yours Truly and that no other program has it open.";
             return;
         }
 
@@ -768,11 +976,47 @@ public sealed partial class SetupViewModel : ObservableObject
         try
         {
             var to = AppDatabase.BackUp(open, DateTimeOffset.Now);
-            BackupStatus = $"Copied to {Path.GetFileName(to)}.";
+            BackupStatus = $"Backed up to {to}";
         }
         catch (Exception e)
         {
-            BackupStatus = $"Could not make a backup. {e.Message}";
+            Log.Failure("database.backup", e);
+            BackupStatus = "Could not make a backup. Check there is room on the drive the list is on, and that the folder beside it can be written to.";
+        }
+    }
+
+    // --- taking everything off this computer -----------------------------------------------
+
+    /// <summary>Asking first, on this screen, before anything goes.</summary>
+    [ObservableProperty] private bool _confirmingRemoval;
+    [ObservableProperty] private string _removalStatus = "";
+
+    [RelayCommand] private void StartRemoving() => ConfirmingRemoval = true;
+    [RelayCommand] private void KeepAccounts() => ConfirmingRemoval = false;
+
+    /// <summary>Takes the accounts, passwords, settings, log and drafts off this
+    /// computer, and on a Mac the login item. The lists and their backups stay: they
+    /// are the user's documents. See <see cref="LocalData"/>.</summary>
+    [RelayCommand]
+    private void RemoveAccounts()
+    {
+        ConfirmingRemoval = false;
+        try
+        {
+            _removed = true;
+            Drafts.Remove(_store.Path);
+            var removed = LocalData.RemoveAccountsAndSettings(_store.Path, _services.Activity.Folder, _relay);
+            RelayOn = _relay.IsSupported && _relay.IsOn;
+            RemovalStatus =
+                "Done. Your accounts, passwords and settings, the log and any drafts are gone from this computer"
+                + (removed.RelayStopped ? ", and this Mac no longer texts for your other computers" : "")
+                + ". Your lists and their backups are where they were. Close Yours Truly now; anything you change before you do would be saved again.";
+        }
+        catch (Exception e)
+        {
+            _removed = false;
+            Log.Failure("data.remove", e);
+            RemovalStatus = "Not everything could be removed. Close Yours Truly and try again; if it keeps happening, delete the Yours Truly folder in your settings folder by hand.";
         }
     }
 }
