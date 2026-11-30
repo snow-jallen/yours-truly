@@ -83,10 +83,19 @@
     </WrapPanel>
 
     <Grid Grid.Row="3" Name="Body" ColumnDefinitions="*,Auto" ColumnSpacing="14">
-    <Border Grid.Column="0" Classes="card" Padding="0" ClipToBounds="True">
+    <Border Grid.Column="0" Name="ListCard" Classes="card" Padding="0" ClipToBounds="True">
       <Grid RowDefinitions="Auto,*">
         <Border Grid.Row="0" Classes="header">
-          <Grid ColumnDefinitions="2*,2.2*,1.4*,Auto,Auto,Auto,Auto">
+          <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="2*" MinWidth="150"/>
+            <ColumnDefinition Width="2.2*"/>
+            <ColumnDefinition Width="1.4*"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
             <Button Grid.Column="0" Classes="sortable" Content="{Binding Headers.Name}"
                     AutomationProperties.Name="{Binding Headers.NameSpoken}"
                     Command="{Binding SortByCommand}" CommandParameter="name"/>
@@ -118,7 +127,16 @@
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:PersonRow">
                 <Border Classes="row" Background="Transparent" DoubleTapped="OnRowDoubleTapped">
-                  <Grid ColumnDefinitions="2*,2.2*,1.4*,Auto,Auto,Auto,Auto">
+                  <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="2*" MinWidth="150"/>
+            <ColumnDefinition Width="2.2*"/>
+            <ColumnDefinition Width="1.4*"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="1" Margin="0,0,10,0">
                       <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
                                  Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis"

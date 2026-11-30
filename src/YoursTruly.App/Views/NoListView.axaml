@@ -21,7 +21,7 @@
             <Button Classes="primary" Content="Import a file…" HorizontalAlignment="Left"
                     Command="{Binding ImportCommand}"/>
             <TextBlock FontSize="12.5" Foreground="{DynamicResource Ink3}" TextWrapping="Wrap"
-                       Text="A PDF with people's names, email addresses and phone numbers in it. You choose where the list is saved as part of importing."/>
+                       Text="A PDF or a spreadsheet with people's names, email addresses and phone numbers in it. You choose where the list is saved as part of importing."/>
           </StackPanel>
 
           <StackPanel Spacing="4">

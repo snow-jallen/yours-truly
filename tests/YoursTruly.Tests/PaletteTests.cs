@@ -96,9 +96,10 @@ public sealed partial class PaletteTests
     public void The_tick_boxes_are_in_the_brand_purple_not_the_computers_accent()
     {
         var palette = Source("Theme", "Palette.axaml");
-        foreach (var shade in (string[])["SystemAccentColor", "SystemAccentColorDark1", "SystemAccentColorLight2"])
-            Assert.Equal(3, Regex.Matches(palette, $"x:Key=\"{shade}\"").Count);
-        Assert.Contains("<Color x:Key=\"SystemAccentColor\">#694293</Color>", palette, StringComparison.Ordinal);
+        Assert.Contains("<Color x:Key=\"FluentAccentLight\">#694293</Color>", palette, StringComparison.Ordinal);
+        var app = File.ReadAllText(Path.Combine(TestPaths.RepoRoot!, "src", "YoursTruly.App", "App.axaml"));
+        foreach (var key in (string[])["FluentAccentLight", "FluentAccentDark"])
+            Assert.Contains($"Accent=\"{{StaticResource {key}}}\"", app, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -24,9 +24,20 @@ public partial class PeopleView : UserControl
     /// smallest window the list beside it still has room for a name and its chips.</summary>
     private void FitEditor(double width)
     {
-        if (this.FindControl<Border>("Editor") is { } editor)
-            editor.Width = Math.Clamp(width * 0.36, 250, 330);
+        _bodyWidth = width;
+        if (this.FindControl<Border>("Editor") is not { } editor
+            || this.FindControl<Border>("ListCard") is not { } list) return;
+
+        // Too narrow for both side by side — the smallest window — and the editor
+        // takes the whole width while it is open, rather than squeezing the list into
+        // a column of ellipses.
+        var alone = width < NarrowestSideBySide && _model?.IsEditing == true;
+        list.IsVisible = !alone;
+        editor.Width = alone ? Math.Max(0, width - 14) : Math.Clamp(width * 0.36, 250, 330);
     }
+
+    private const double NarrowestSideBySide = 760;
+    private double _bodyWidth;
 
     private void Watch(PeopleViewModel? model)
     {
@@ -41,6 +52,7 @@ public partial class PeopleView : UserControl
     private void OnModelChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(PeopleViewModel.Editing) || _model is null) return;
+        FitEditor(_bodyWidth);
         var focus = TopLevel.GetTopLevel(this)?.FocusManager;
 
         if (_model.Editing is { } editor)

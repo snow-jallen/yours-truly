@@ -157,9 +157,20 @@
         <Border Grid.Row="2" Classes="card" CornerRadius="0,0,9,9" Padding="0" ClipToBounds="True">
           <Grid RowDefinitions="Auto,*">
             <Border Grid.Row="0" Classes="header">
-              <Grid ColumnDefinitions="36,2.2*,Auto,Auto,Auto,1.9*">
+              <Grid>
+                <!-- The name keeps a minimum: at the narrowest window "where it goes"
+                     gives way first, rather than names shrinking to a letter and the
+                     headings running into each other. -->
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="36"/>
+                  <ColumnDefinition Width="2.2*" MinWidth="100"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="1.9*"/>
+                </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0" Classes="colhead" Text=""/>
-                <Button Grid.Column="1" Classes="sortable" Content="{Binding Headers.Name}"
+                <Button Grid.Column="1" Classes="sortable" Content="{Binding Headers.Name}" ClipToBounds="True"
                         AutomationProperties.Name="{Binding Headers.NameSpoken}"
                         Command="{Binding SortByCommand}" CommandParameter="name"/>
                 <!-- Age and birthday are fixed widths in Auto columns, so a list with
@@ -178,7 +189,7 @@
                         Width="196" Margin="0,0,18,0"
                         AutomationProperties.Name="{Binding Headers.ChannelSpoken}"
                         Command="{Binding SortByCommand}" CommandParameter="channel"/>
-                <TextBlock Grid.Column="5" Classes="colhead" Text="GOES TO"/>
+                <TextBlock Grid.Column="5" Classes="colhead" Text="GOES TO" ClipToBounds="True"/>
               </Grid>
             </Border>
             <ScrollViewer Grid.Row="1" Name="RecipientScroller" MinHeight="170"
@@ -192,7 +203,18 @@
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:SendRow">
                     <Border Classes="row">
-                      <Grid ColumnDefinitions="36,2.2*,Auto,Auto,Auto,1.9*">
+                      <Grid>
+                <!-- The name keeps a minimum: at the narrowest window "where it goes"
+                     gives way first, rather than names shrinking to a letter and the
+                     headings running into each other. -->
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="36"/>
+                  <ColumnDefinition Width="2.2*" MinWidth="100"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="1.9*"/>
+                </Grid.ColumnDefinitions>
                         <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"
                                   AutomationProperties.Name="{Binding Name}"/>
                         <!-- The right margin is the gap before AGE: without it a name that

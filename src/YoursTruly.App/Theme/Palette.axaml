@@ -21,10 +21,14 @@
     and the salmon used to be lighter and failed; they were darkened within their own
     hue rather than swapped for something off-brand.
 
-    SystemAccentColor and its shades are Fluent's own. Left alone they are whatever
-    the computer's accent is — Windows blue, usually — and every tick box, radio button
-    and focus underline came out in a colour that is not this app's.
+    Fluent's accent is the computer's unless told otherwise — Windows blue, usually —
+    and every tick box, radio button and focus underline came out in a colour that is
+    not this app's. The two accents below are handed to Fluent in App.axaml, one per
+    theme (high contrast is built on Dark and takes its); Fluent works out the shades.
   -->
+  <Color x:Key="FluentAccentLight">#694293</Color>
+  <Color x:Key="FluentAccentDark">#8E6BBA</Color>
+
   <ResourceDictionary.ThemeDictionaries>
 
     <ResourceDictionary x:Key="Light">
@@ -56,14 +60,6 @@
       <SolidColorBrush x:Key="ChVoiceSoft" Color="#E5DCEE"/>
       <!-- Dims the window behind something that has to be answered first. -->
       <SolidColorBrush x:Key="Scrim"      Color="#99000000"/>
-
-      <Color x:Key="SystemAccentColor">#694293</Color>
-      <Color x:Key="SystemAccentColorDark1">#5B3981</Color>
-      <Color x:Key="SystemAccentColorDark2">#4E2E70</Color>
-      <Color x:Key="SystemAccentColorDark3">#381F51</Color>
-      <Color x:Key="SystemAccentColorLight1">#7D58A8</Color>
-      <Color x:Key="SystemAccentColorLight2">#9A7CC0</Color>
-      <Color x:Key="SystemAccentColorLight3">#BB9FDF</Color>
     </ResourceDictionary>
 
     <ResourceDictionary x:Key="Dark">
@@ -95,16 +91,6 @@
       <SolidColorBrush x:Key="ChVoiceSoft" Color="#29242C"/>
       <!-- Dims the window behind something that has to be answered first. -->
       <SolidColorBrush x:Key="Scrim"      Color="#99000000"/>
-
-      <!-- Fluent draws accents in the dark from the light end of the family, so that is
-           where the brand's own dark-theme accent goes. -->
-      <Color x:Key="SystemAccentColor">#8E6BBA</Color>
-      <Color x:Key="SystemAccentColorDark1">#7D58A8</Color>
-      <Color x:Key="SystemAccentColorDark2">#694293</Color>
-      <Color x:Key="SystemAccentColorDark3">#4E2E70</Color>
-      <Color x:Key="SystemAccentColorLight1">#A485CC</Color>
-      <Color x:Key="SystemAccentColorLight2">#BB9FDF</Color>
-      <Color x:Key="SystemAccentColorLight3">#D4C0EF</Color>
     </ResourceDictionary>
 
     <!-- When the computer is set to high contrast, the brand gives way: black, white,
@@ -140,14 +126,6 @@
       <SolidColorBrush x:Key="ChVoiceSoft" Color="#000000"/>
       <!-- Dims the window behind something that has to be answered first. -->
       <SolidColorBrush x:Key="Scrim"      Color="#99000000"/>
-
-      <Color x:Key="SystemAccentColor">#1AEBFF</Color>
-      <Color x:Key="SystemAccentColorDark1">#1AEBFF</Color>
-      <Color x:Key="SystemAccentColorDark2">#1AEBFF</Color>
-      <Color x:Key="SystemAccentColorDark3">#1AEBFF</Color>
-      <Color x:Key="SystemAccentColorLight1">#1AEBFF</Color>
-      <Color x:Key="SystemAccentColorLight2">#1AEBFF</Color>
-      <Color x:Key="SystemAccentColorLight3">#1AEBFF</Color>
     </ResourceDictionary>
 
   </ResourceDictionary.ThemeDictionaries>

@@ -40,6 +40,12 @@
           </StackPanel>
         </Border>
 
+        <!-- Before a file is open there is no action bar, so reading — and a failure to
+             read — is said right under the box that was used. Red only for a failure. -->
+        <TextBlock Classes="result" Classes.failed="{Binding Failed}" Margin="0,12,0,0"
+                   MaxWidth="760" HorizontalAlignment="Left"
+                   Text="{Binding Status}" IsVisible="{Binding !HasFile}"/>
+
         <StackPanel IsVisible="{Binding HasFile}" Spacing="0">
 
           <Border Classes="card" Margin="0,18,0,0" Padding="16,14">
@@ -293,10 +299,5 @@
       </Grid>
     </Border>
 
-    <!-- Before a file is open there is no action bar, so reading — and a failure to
-         read — needs somewhere of its own to be said. Red only when it is a failure. -->
-    <TextBlock Grid.Row="1" Margin="28,0,28,20" Classes="result" Classes.failed="{Binding Failed}"
-               MaxWidth="760" HorizontalAlignment="Left"
-               Text="{Binding Status}" IsVisible="{Binding !HasFile}"/>
   </Grid>
 </UserControl>
