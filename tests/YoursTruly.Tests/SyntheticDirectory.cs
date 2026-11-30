@@ -17,7 +17,10 @@ internal static class SyntheticDirectory
 {
     private const double Household = 11, Person = 9, Address = 8, Detail = 7;
 
-    public static byte[] Build()
+    /// <param name="detailOffset">How far right of each person's name their details
+    /// start. Zero on the real printout; a few points on others, which must not move a
+    /// person's details into a band of their own.</param>
+    public static byte[] Build(double detailOffset = 0)
     {
         var b = new PdfDocumentBuilder();
         var font = b.AddStandard14Font(Standard14Font.Helvetica);
@@ -26,6 +29,7 @@ internal static class SyntheticDirectory
 
         void Put(PdfPageBuilder page, string text, double x, double y, double size)
         {
+            if (size == Detail) x += detailOffset;
             if (text.Length > 0) page.AddText(text, size, new PdfPoint(x, y), font);
         }
 

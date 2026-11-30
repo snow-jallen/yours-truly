@@ -129,21 +129,21 @@ public static class RecordBlockReader
     {
         if (surname is null) yield break;
 
-        var bands = block
-            .Where(r => Same(r.Size, nameSize) || Same(r.Size, detailSize))
-            .GroupBy(r => (int)Math.Round(r.X / BandWidth));
+        var bands = Bands([.. block.Where(r => Same(r.Size, nameSize) || Same(r.Size, detailSize))]);
 
         foreach (var band in bands)
         {
             string? given = null;
+            var page = 1;
             string mail = "", tel = "";
 
             foreach (var run in band.OrderBy(r => r.Page).ThenByDescending(r => r.Y))
             {
                 if (Same(run.Size, nameSize))
                 {
-                    if (given is not null) yield return Person(surname, given, mail, tel);
+                    if (given is not null) yield return Person(surname, given, mail, tel, page);
                     given = run.Text;
+                    page = run.Page;
                     mail = tel = "";
                     continue;
                 }
@@ -153,12 +153,27 @@ public static class RecordBlockReader
                 if (tel.Length == 0 && ContactPatterns.FindPhone(run.Text) is { } t) tel = t;
             }
 
-            if (given is not null) yield return Person(surname, given, mail, tel);
+            if (given is not null) yield return Person(surname, given, mail, tel, page);
         }
     }
 
-    private static SheetRow Person(string surname, string given, string mail, string tel) =>
-        new([$"{surname}, {given}", mail, tel], 1);
+    /// <summary>The runs split into bands standing side by side: sorted by x, and a new
+    /// band wherever the next run starts more than <see cref="BandWidth"/> to the right
+    /// of the last. Rounding x to a fixed grid instead put two runs a point apart into
+    /// different bands whenever a grid line fell between them.</summary>
+    private static List<List<Run>> Bands(List<Run> runs)
+    {
+        var bands = new List<List<Run>>();
+        foreach (var run in runs.OrderBy(r => r.X))
+        {
+            if (bands.Count == 0 || run.X - bands[^1][^1].X > BandWidth) bands.Add([]);
+            bands[^1].Add(run);
+        }
+        return bands;
+    }
+
+    private static SheetRow Person(string surname, string given, string mail, string tel, int page) =>
+        new([$"{surname}, {given}", mail, tel], page);
 
     private static bool Same(double a, double b) => Math.Abs(a - b) < Measures.SameSize;
 
