@@ -361,9 +361,52 @@ public sealed class RelayTests : IAsyncDisposable
 
         var outcome = await asker.SendAsync("+14355550101", Message());
 
+        // Nothing answered the connection, so nothing can have been sent.
+        Assert.Equal(SendStatus.Failed, outcome.Status);
         Assert.Contains("could not reach your Mac", outcome.Error!, StringComparison.Ordinal);
         Assert.Contains("Tailscale", outcome.Error!, StringComparison.Ordinal);
         Assert.DoesNotContain(Key, outcome.Error!, StringComparison.Ordinal);
+    }
+
+    /// <summary>A Mac that took the request and then went quiet, or whose answer was cut off.</summary>
+    private sealed class Lost(Exception failure) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromException<HttpResponseMessage>(failure);
+    }
+
+    public static TheoryData<Exception> LostAfterArriving => new()
+    {
+        new TaskCanceledException("timed out"),
+        new HttpRequestException(HttpRequestError.ResponseEnded, "the Mac hung up"),
+    };
+
+    [Theory]
+    [MemberData(nameof(LostAfterArriving))]
+    public async Task A_mac_that_goes_quiet_after_taking_the_request_may_have_sent_it(Exception lost)
+    {
+        var outcome = await new RelayTextSender(new HttpClient(new Lost(lost)),
+            new MacRelaySettings { Address = "office-mac", Key = Key }).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
+        Assert.Contains("before sending to this person again", outcome.Error!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Messages_on_the_mac_not_answering_is_may_have_gone_not_failed()
+    {
+        var messages = new StubMessages
+        {
+            Refuse = SendOutcome.Unknown("Messages didn't answer within a minute.")
+                with { Reason = MessagesReasons.NoAnswer, StopsRoute = true },
+        };
+        var mac = Mac(messages);
+
+        var outcome = await Asker(mac).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
+        Assert.Contains("may or may not have gone", outcome.Error!, StringComparison.Ordinal);
+        Assert.True(outcome.StopsRoute);
     }
 
     [Fact]

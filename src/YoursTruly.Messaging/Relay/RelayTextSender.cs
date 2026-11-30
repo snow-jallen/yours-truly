@@ -68,12 +68,20 @@ public sealed class RelayTextSender(HttpClient http, MacRelaySettings settings, 
         }
         catch (OperationCanceledException)
         {
-            return SendOutcome.Failed(
+            // The Mac had the request and was slow, or the answer was lost on the way:
+            // it may have gone, so this is not a failure "Try again" should send twice.
+            return SendOutcome.Unknown(
                 $"Your Mac took too long to answer about {number}. It may still have sent it — look in Messages on the Mac before sending to this person again.");
+        }
+        catch (HttpRequestException failure) when (NeverArrived.Is(failure))
+        {
+            return SendOutcome.Stopped(Unreachable);
         }
         catch (HttpRequestException)
         {
-            return SendOutcome.Stopped(Unreachable);
+            return SendOutcome.Unknown(
+                $"The connection to your Mac dropped while it was dealing with the text to {number}, so it may or may not have gone. Look in Messages on the Mac before sending to this person again.")
+                with { StopsRoute = true };
         }
         catch (Exception e)
         {
@@ -280,8 +288,9 @@ public sealed class RelayTextSender(HttpClient http, MacRelaySettings settings, 
                 "The Messages app is not running on your Mac. Open Messages on the Mac, make sure you are signed in, and try again."),
             MessagesReasons.NotAccepted => SendOutcome.Failed(
                 $"Messages on your Mac would not accept {to}. If that person has no iMessage, your iPhone has to be set up to forward text messages to the Mac — on the phone, Settings, Apps, Messages, Text Message Forwarding."),
-            MessagesReasons.NoAnswer => SendOutcome.Stopped(
-                $"Messages on your Mac did not answer within a minute, so the text to {to} may or may not have gone. Look in Messages on the Mac before sending to this person again, and restart Messages there if it seems stuck."),
+            MessagesReasons.NoAnswer => SendOutcome.Unknown(
+                $"Messages on your Mac did not answer within a minute, so the text to {to} may or may not have gone. Look in Messages on the Mac before sending to this person again, and restart Messages there if it seems stuck.")
+                with { StopsRoute = true },
             MessagesReasons.NotAMac => SendOutcome.Stopped(
                 "The computer at that address is not a Mac, so it has no Messages app to send from. Check the address on the Setup screen."),
             MessagesReasons.Refused =>

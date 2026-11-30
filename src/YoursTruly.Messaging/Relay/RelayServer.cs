@@ -351,7 +351,8 @@ public sealed class RelayServer : IAsyncDisposable
                 }
                 catch (OperationCanceledException)
                 {
-                    outcome = SendOutcome.Failed("Messages did not answer in time.") with { Reason = MessagesReasons.NoAnswer };
+                    // Messages had it when it went quiet, so it may have gone.
+                    outcome = SendOutcome.Unknown("Messages did not answer in time.") with { Reason = MessagesReasons.NoAnswer };
                 }
             }
 
