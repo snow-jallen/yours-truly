@@ -341,7 +341,7 @@ public sealed partial class ImportViewModel : ObservableObject
 
         // Against the list this import is aimed at, which is not necessarily the one
         // open — and on a first run is never one that exists yet.
-        await using var db = _services.DbAt(Target!.Path);
+        await using var db = await _services.ForPlanningAsync(Target!.Path);
         var plan = await new ImportService(db).PlanAsync(_sheet, mapping, MarkMissingInactive);
         _plan = plan;
 
@@ -393,7 +393,7 @@ public sealed partial class ImportViewModel : ObservableObject
             var into = Target;
             if (File.Exists(into.Path)) AppDatabase.BackUp(into.Path, DateTimeOffset.Now);
 
-            await using (var db = _services.DbAt(into.Path))
+            await using (var db = await _services.DbAtAsync(into.Path))
                 await new ImportService(db).ApplyAsync(_sheet, _plan, Mapping(), AppServices.Today);
 
             Log.Record("import.apply", Log.Details(
