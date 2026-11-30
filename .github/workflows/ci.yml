@@ -1,0 +1,126 @@
+name: CI
+
+# The suite on all three platforms the app ships for, before anything reaches main.
+# main itself is tested by the release workflow, which will not publish without it.
+#
+# A push whose head commit says [skip ci] is skipped by GitHub before this starts.
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+# A newer push to the same branch or pull request makes the older run pointless.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # Exactly the packages in packages.lock.json, or a failure saying which differ.
+      - run: dotnet restore --locked-mode
+
+      # The window tests run headless through Avalonia.Headless and Skia's bundled
+      # native libraries, so nothing extra needs installing on Linux.
+      - run: >
+          dotnet test
+          --configuration Release
+          --no-restore
+          --logger "trx;LogFileName=results.trx"
+          --results-directory TestResults
+
+      - name: List what was skipped
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./.github/scripts/test-summary.ps1 -ResultsDirectory TestResults -Heading "Tests on $env:RUNNER_OS"
+
+      # Look at these after a layout change: a window that lays out wrongly still
+      # passes every assertion. Only the pictures — the harness also leaves its
+      # synthetic list and settings in the folder, and they are nobody's business.
+      - name: Keep the screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots-${{ matrix.os }}
+          path: .screenshots/*.png
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Keep the test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ matrix.os }}
+          path: TestResults/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # The people using this are not all in English-speaking countries. A date, a number
+  # or a sort that quietly depends on the machine's language passes on every runner
+  # above and fails on somebody's laptop in Germany; German writes 1.234,5 and
+  # 29.11.2026, which is about as far from en-US as a common culture gets.
+  #
+  # Reported rather than enforced for now: one known failure, a page count formatted
+  # with N0 (ContactSheetReader) against a test expecting "1,001". Remove
+  # continue-on-error once this job is green, so it stays that way.
+  culture:
+    name: Test (ubuntu-latest, de-DE)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    env:
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: 'false'
+      LANG: de_DE.UTF-8
+      LC_ALL: de_DE.UTF-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the German locale
+        run: |
+          sudo locale-gen de_DE.UTF-8
+          sudo update-locale
+          locale
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - run: dotnet restore --locked-mode
+
+      - run: >
+          dotnet test
+          --configuration Release
+          --no-restore
+          --logger "trx;LogFileName=results.trx"
+          --results-directory TestResults
+
+      - name: List what was skipped
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./.github/scripts/test-summary.ps1 -ResultsDirectory TestResults -Heading "Tests on Linux in German"

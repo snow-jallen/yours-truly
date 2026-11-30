@@ -54,6 +54,8 @@
       <SolidColorBrush x:Key="ChTextSoft" Color="#FAE5D9"/>
       <SolidColorBrush x:Key="ChVoice"    Color="#381F51"/>
       <SolidColorBrush x:Key="ChVoiceSoft" Color="#E5DCEE"/>
+      <!-- Dims the window behind something that has to be answered first. -->
+      <SolidColorBrush x:Key="Scrim"      Color="#99000000"/>
 
       <Color x:Key="SystemAccentColor">#694293</Color>
       <Color x:Key="SystemAccentColorDark1">#5B3981</Color>
@@ -91,6 +93,8 @@
       <SolidColorBrush x:Key="ChTextSoft" Color="#35251D"/>
       <SolidColorBrush x:Key="ChVoice"    Color="#B3A6C2"/>
       <SolidColorBrush x:Key="ChVoiceSoft" Color="#29242C"/>
+      <!-- Dims the window behind something that has to be answered first. -->
+      <SolidColorBrush x:Key="Scrim"      Color="#99000000"/>
 
       <!-- Fluent draws accents in the dark from the light end of the family, so that is
            where the brand's own dark-theme accent goes. -->
@@ -134,6 +138,8 @@
       <SolidColorBrush x:Key="ChTextSoft" Color="#000000"/>
       <SolidColorBrush x:Key="ChVoice"    Color="#FFFFFF"/>
       <SolidColorBrush x:Key="ChVoiceSoft" Color="#000000"/>
+      <!-- Dims the window behind something that has to be answered first. -->
+      <SolidColorBrush x:Key="Scrim"      Color="#99000000"/>
 
       <Color x:Key="SystemAccentColor">#1AEBFF</Color>
       <Color x:Key="SystemAccentColorDark1">#1AEBFF</Color>

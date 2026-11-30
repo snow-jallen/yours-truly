@@ -44,4 +44,10 @@ for _, b in blobs:
 pathlib.Path("assets/yourstruly.ico").write_bytes(out)
 PY
 
-echo "wrote assets/yourstruly.{png,ico,icns} and src/YoursTruly.App/app-icon.png"
+# Which drawing these files were made from. IconsTests compares it with the drawing in
+# the repository, so a change to draw-icon.swift without running this fails the build
+# rather than shipping the old icon. Carriage returns are left out of the hash, so a
+# Windows checkout agrees with a Mac one.
+tr -d '\r' < assets/draw-icon.swift | shasum -a 256 | cut -d' ' -f1 > assets/draw-icon.swift.sha256
+
+echo "wrote assets/yourstruly.{png,ico,icns}, src/YoursTruly.App/app-icon.png and assets/draw-icon.swift.sha256"

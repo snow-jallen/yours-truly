@@ -512,6 +512,26 @@ public sealed class UserInterfaceTests : IDisposable
         Assert.IsType<GroupsViewModel>(model.Current);
     }, _folder);
 
+    /// <summary>Alt and the underlined letter moves along the rail, for anybody who
+    /// would rather not reach for the mouse.</summary>
+    [Fact]
+    public Task The_rail_can_be_reached_from_the_keyboard() => InWindow(async (window, model) =>
+    {
+        await model.ShowPeopleAsync();
+        window.Focus();
+
+        window.KeyPressQwerty(Avalonia.Input.PhysicalKey.M, Avalonia.Input.RawInputModifiers.Alt);
+        window.KeyReleaseQwerty(Avalonia.Input.PhysicalKey.M, Avalonia.Input.RawInputModifiers.Alt);
+        for (var i = 0; i < 20 && model.Current is not HistoryViewModel; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            await Task.Yield();
+        }
+
+        Assert.IsType<HistoryViewModel>(model.Current);
+        Assert.True(window.FindControl<RadioButton>("NavHistory")!.IsChecked);
+    }, _folder);
+
     [Fact]
     public Task Importing_is_a_button_on_people_rather_than_a_place_on_the_rail() =>
         InWindow(async (window, model) =>
@@ -684,7 +704,7 @@ public sealed class UserInterfaceTests : IDisposable
 
             await model.ShowSendAsync();
             var send = (SendViewModel)model.Current;
-            send.SendVia = "Everyone by text";
+            send.SendVia = SendVia.Text;
 
             Assert.True(send.TextCount > 1, "the fixture needs more than one text for a gap to exist");
             Assert.Equal(paced, send.PaceLine.Length > 0);
@@ -919,13 +939,20 @@ public sealed class UserInterfaceTests : IDisposable
             Assert.Equal("Send to 0 people", send.SendLabel);
             Assert.True(send.AnyUnreachable);
 
-            send.SendVia = "Everyone by text";
+            send.SendVia = SendVia.Text;
             Assert.Equal("Send to 1 person", send.SendLabel);
             Assert.Equal(1, send.TextCount);
             Assert.False(send.AnyUnreachable);
 
+            // Every option does what it says — calling everyone once did nothing at all.
+            send.SendVia = SendVia.Call;
+            Assert.Equal(1, send.VoiceCount);
+            Assert.Equal(0, send.TextCount);
+            send.SendVia = SendVia.Email;
+            Assert.Equal(1, send.EmailCount);
+
             // Or set it on the row, which sticks for next time.
-            send.SendVia = SendViewModel.EachPersonsChoice;
+            send.SendVia = SendVia.EachPersonsChoice;
             await row.ChooseEmailCommand.ExecuteAsync(null);
             Assert.True(row.Channels.Has(Channel.Email));
             Assert.Equal(1, send.EmailCount);

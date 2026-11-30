@@ -14,6 +14,15 @@ public sealed record Correction(
     public string KindLabel => Kind == ContactKind.Email ? "Email" : "Phone";
 }
 
+/// <summary>What choosing channels for many people at once did: how many now get an
+/// e-mail and how many a text, how many had nothing to use, and what each person who
+/// changed had before, for Undo.</summary>
+public sealed record ChannelsChosen(
+    IReadOnlyDictionary<Guid, ChannelSet> Before, int Email, int Text, int LeftAlone)
+{
+    public string Description => ChannelRules.Describe(Email, Text, LeftAlone);
+}
+
 /// <summary>Reading and editing the directory. The screens talk to this; nothing in
 /// the user interface touches a DbContext.</summary>
 public sealed class DirectoryService(AppDbContext db)
@@ -70,6 +79,60 @@ public sealed class DirectoryService(AppDbContext db)
         var person = await db.People.FirstAsync(p => p.Id == personId, cancellation);
         person.PreferredChannels = channels;
         person.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellation);
+    }
+
+    /// <summary>Chooses how each of these people hears from you, by one rule, in one
+    /// save — the button a user presses when a fresh list has nobody reachable. Only
+    /// ever called because somebody pressed it: an import must never choose channels.
+    ///
+    /// Somebody with nothing the rule can use is left exactly as they were. What
+    /// everybody had before is handed back, so the choice can be undone.</summary>
+    public async Task<ChannelsChosen> SetChannelsAsync(
+        IReadOnlyCollection<Guid> personIds, ChannelRule rule, CancellationToken cancellation = default)
+    {
+        var ids = personIds.ToHashSet();
+        var people = await db.People.Include(p => p.ContactPoints)
+            .Where(p => ids.Contains(p.Id))
+            .ToListAsync(cancellation);
+
+        var before = new Dictionary<Guid, ChannelSet>();
+        int email = 0, text = 0, leftAlone = 0;
+        var now = DateTimeOffset.UtcNow;
+
+        foreach (var person in people)
+        {
+            var reach = ToRecipient(person);
+            if (ChannelRules.Choose(rule, reach.Email is not null, reach.Phone is not null) is not { } chosen)
+            {
+                leftAlone++;
+                continue;
+            }
+
+            if (chosen.Has(Channel.Email)) email++; else text++;
+            if (person.PreferredChannels == chosen) continue;
+
+            before[person.Id] = person.PreferredChannels;
+            person.PreferredChannels = chosen;
+            person.UpdatedAt = now;
+        }
+
+        await db.SaveChangesAsync(cancellation);
+        return new ChannelsChosen(before, email, text, leftAlone);
+    }
+
+    /// <summary>Puts back what <see cref="SetChannelsAsync"/> changed.</summary>
+    public async Task RestoreChannelsAsync(
+        IReadOnlyDictionary<Guid, ChannelSet> before, CancellationToken cancellation = default)
+    {
+        var ids = before.Keys.ToHashSet();
+        var people = await db.People.Where(p => ids.Contains(p.Id)).ToListAsync(cancellation);
+        var now = DateTimeOffset.UtcNow;
+        foreach (var person in people)
+        {
+            person.PreferredChannels = before[person.Id];
+            person.UpdatedAt = now;
+        }
         await db.SaveChangesAsync(cancellation);
     }
 

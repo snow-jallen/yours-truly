@@ -40,8 +40,10 @@ public sealed class ScreenshotHarness(ITestOutputHelper output) : IDisposable
         // real task. The same trap is written up in UserInterfaceTests.InWindow.
         Func<Task<int>> shoot = async () =>
         {
-        if (Directory.Exists(_folder)) Directory.Delete(_folder, recursive: true);
+        // Only this harness's own files: SendingScreenshotHarness keeps its pictures in a
+        // folder of their own under this one, and may have run first.
         Directory.CreateDirectory(_folder);
+        foreach (var file in Directory.GetFiles(_folder)) File.Delete(file);
         var services = AppServices.Start(
             Path.Combine(_folder, "contacts.db"), Path.Combine(_folder, "settings.json"));
 

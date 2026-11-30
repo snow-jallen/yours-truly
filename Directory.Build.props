@@ -6,5 +6,17 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
+    <!-- The three platforms a release is published for. Restore resolves every project
+         for all of them up front, so packages.lock.json already holds what
+         `dotnet publish -r <one of these>` needs and the release can restore in locked
+         mode too. Publishing for anything else works, but rewrites the lock files. -->
+    <RuntimeIdentifiers>win-x64;linux-x64;osx-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+
+  <!-- On GitHub's runners only: paths baked into the build are normalised, so the same
+       source gives the same binaries wherever it was checked out. Not locally, where it
+       would point the debugger at paths that do not exist. -->
+  <PropertyGroup Condition="'$(GITHUB_ACTIONS)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
   </PropertyGroup>
 </Project>

@@ -61,14 +61,20 @@ public sealed class BroadcastService(
     /// would fail. Only people who could otherwise be reached count — somebody with no
     /// e-mail address is skipped whether or not e-mail is set up.</summary>
     public IReadOnlyList<UnconfiguredChannel> NotSetUp(IReadOnlyList<Recipient> chosen, Channel? via = null) =>
+        NotSetUp(senders, chosen, via);
+
+    /// <summary>The same question asked before there is a database to send into — the
+    /// Send screen asks it on every change of who is ticked, to say so beside the button.</summary>
+    public static IReadOnlyList<UnconfiguredChannel> NotSetUp(
+        IReadOnlyDictionary<Channel, IMessageSender> senders, IReadOnlyList<Recipient> chosen, Channel? via = null) =>
         [.. chosen
             .SelectMany(person => Reaches(person, via))
-            .Where(reach => reach.CanReceive && !CanSendBy(reach.Channel))
+            .Where(reach => reach.CanReceive && !CanSendBy(senders, reach.Channel))
             .GroupBy(reach => reach.Channel)
             .OrderBy(g => g.Key)
             .Select(g => new UnconfiguredChannel(g.Key, g.Count()))];
 
-    private bool CanSendBy(Channel channel) =>
+    private static bool CanSendBy(IReadOnlyDictionary<Channel, IMessageSender> senders, Channel channel) =>
         senders.TryGetValue(channel, out var sender) && sender.IsConfigured;
 
     private static IReadOnlyList<Reachability> Reaches(Recipient person, Channel? via) =>
@@ -300,12 +306,5 @@ public sealed class BroadcastService(
         _ => $"sending by {channel.ToWire()}",
     };
 
-    private static string Explain(UnreachableReason reason) => reason switch
-    {
-        UnreachableReason.NoChannelChosen => "Nobody has chosen how to contact this person yet.",
-        UnreachableReason.MissingAddress => "There is no address or number for the channel they prefer.",
-        UnreachableReason.ChannelNotSupported => "Yours Truly cannot send on the channel they prefer yet.",
-        UnreachableReason.NotInDirectory => "This person is no longer listed.",
-        _ => "This person could not be reached.",
-    };
+    private static string Explain(UnreachableReason reason) => Unreachable.Sentence(reason);
 }

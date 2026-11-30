@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:YoursTruly.App.ViewModels"
+             xmlns:core="using:YoursTruly.Core.Domain"
              x:Class="YoursTruly.App.Views.PeopleView"
              x:DataType="vm:PeopleViewModel">
 
@@ -30,6 +31,33 @@
         <TextBlock Classes="para alert" Text="{Binding Problem}" Foreground="{DynamicResource Ink}"/>
       </Border>
     </StackPanel>
+
+    <!-- Choosing a way for everybody showing at once: after a first import nobody has
+         one, and ticking one beside every name is not a reasonable thing to ask. -->
+    <WrapPanel Grid.Row="2" Orientation="Horizontal" ItemSpacing="9" LineSpacing="6" Margin="0,0,0,10">
+      <DropDownButton Name="PeopleChooseChannels" Classes="picker" Content="Choose how these people hear from you"
+                      ToolTip.Tip="Chooses a way for everybody showing below at once. You can undo it.">
+        <DropDownButton.Flyout>
+          <Flyout Placement="BottomEdgeAlignedLeft">
+            <ItemsControl ItemsSource="{Binding ChannelRuleOptions}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="core:ChannelRuleChoice">
+                  <Button Classes="quiet" Content="{Binding Label}" HorizontalAlignment="Stretch"
+                          HorizontalContentAlignment="Left" Padding="8,6"
+                          Command="{Binding $parent[ItemsControl].((vm:PeopleViewModel)DataContext).ChooseChannelsCommand}"
+                          CommandParameter="{Binding}"/>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Flyout>
+        </DropDownButton.Flyout>
+      </DropDownButton>
+      <TextBlock Text="{Binding ChannelsLine}" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center"
+                 Foreground="{DynamicResource Ink2}" IsVisible="{Binding HasChannelsLine}"
+                 AutomationProperties.LiveSetting="Polite"/>
+      <Button Content="Undo" Padding="10,3" FontSize="12.5" VerticalAlignment="Center"
+              Command="{Binding UndoChannelsCommand}" IsVisible="{Binding CanUndoChannels}"/>
+    </WrapPanel>
 
     <Grid Grid.Row="3" Name="Body" ColumnDefinitions="*,Auto" ColumnSpacing="14">
     <Border Grid.Column="0" Classes="card" Padding="0" ClipToBounds="True">

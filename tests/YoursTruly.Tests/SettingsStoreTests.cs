@@ -88,11 +88,9 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Contains("second broken", File.ReadAllText(_store.LastSalvagePath!), StringComparison.Ordinal);
     }
 
-    [Fact]
+    [WindowsOnlyFact("only Windows locks a file against reading")]
     public void A_file_that_is_locked_is_left_where_it_is_and_not_saved_over()
     {
-        if (!OperatingSystem.IsWindows()) return; // only Windows locks a file against reading
-
         _store.Save(new AppSettings { Email = new EmailSettings { Address = "a@example.com", AppPassword = "secret" } });
         var other = new SettingsStore(_store.Path);
 
@@ -146,11 +144,9 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Equal("Bo", _store.Load().Signature);
     }
 
-    [Fact]
+    [WindowsOnlyFact("passwords are encrypted with DPAPI, which only Windows has")]
     public void Passwords_are_not_written_in_plain_text_on_windows()
     {
-        if (!OperatingSystem.IsWindows()) return;
-
         _store.Save(Secrets());
 
         var raw = File.ReadAllText(_store.Path);
@@ -205,11 +201,10 @@ public sealed class SettingsStoreTests : IDisposable
         Assert.Empty(Directory.GetFiles(_folder, "*.writing"));
     }
 
-    [Fact]
+    [UnixOnlyFact("Unix file modes do not exist on Windows")]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void The_file_holds_a_password_so_only_its_owner_may_read_it()
     {
-        if (OperatingSystem.IsWindows()) return;
-
         _store.Save(new AppSettings());
 
         var mode = File.GetUnixFileMode(_store.Path);
