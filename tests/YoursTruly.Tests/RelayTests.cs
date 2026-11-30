@@ -56,7 +56,7 @@ public sealed class RelayTests : IAsyncDisposable
         IMessageSender messages, SendAllowance? allowance = null, TimeProvider? clock = null,
         Func<IPAddress, bool>? allowed = null)
     {
-        var server = new RelayServer(Key, messages, allowance, FreePort(), "localhost", clock, allowed, "1.0.99");
+        var server = new RelayServer(Key, messages, allowance, 0, "localhost", clock, allowed, "1.0.99");
         server.Start();
         _servers.Add(server);
         return server;

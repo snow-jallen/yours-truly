@@ -18,7 +18,8 @@ namespace YoursTruly.Messaging.Relay;
 /// self-signed certificate would only teach people to click past a warning.</summary>
 public sealed class RelayServer : IAsyncDisposable
 {
-    private readonly HttpListener _listener = new();
+    private HttpListener _listener = new();
+    private readonly string _host;
     private readonly string _key;
     private readonly IMessageSender _messages;
     private readonly SendAllowance _allowance;
@@ -34,6 +35,8 @@ public sealed class RelayServer : IAsyncDisposable
     public const int WrongKeysAllowed = 5;
     public static readonly TimeSpan LockoutWindow = TimeSpan.FromMinutes(10);
 
+    /// <param name="port">Which port to listen on. 0 picks a free one, which
+    /// <see cref="Port"/> then reports once <see cref="Start"/> has returned.</param>
     /// <param name="host">Which addresses to listen on: "*" for all of them, which is
     /// what the Mac does, or "localhost" in the tests.</param>
     public RelayServer(
@@ -55,11 +58,11 @@ public sealed class RelayServer : IAsyncDisposable
         _clock = clock ?? TimeProvider.System;
         _allowed = allowed ?? NetworkScope.IsNearby;
         _version = version;
+        _host = host;
         Port = port;
-        _listener.Prefixes.Add($"http://{host}:{port}/");
     }
 
-    public int Port { get; }
+    public int Port { get; private set; }
 
     /// <summary>Switched from the menu-bar icon. While paused every request to send is
     /// refused with a reason, so the computer asking can say so in words.</summary>
@@ -72,8 +75,48 @@ public sealed class RelayServer : IAsyncDisposable
 
     public void Start()
     {
-        _listener.Start();
+        if (Port != 0)
+        {
+            Listen(Port);
+        }
+        else
+        {
+            // HttpListener cannot be asked for "any free port" the way a socket can, and
+            // finding one first and then listening on it races with everything else
+            // doing the same. So: pick one, try it, and pick another if it is taken.
+            for (var attempt = 0; ; attempt++)
+            {
+                var port = Random.Shared.Next(49152, 65535);
+                try
+                {
+                    Listen(port);
+                    Port = port;
+                    break;
+                }
+                catch (HttpListenerException) when (attempt < 50)
+                {
+                }
+            }
+        }
+
         _loop = Task.Run(LoopAsync);
+    }
+
+    private void Listen(int port)
+    {
+        var listener = new HttpListener();
+        listener.Prefixes.Add($"http://{_host}:{port}/");
+        try
+        {
+            listener.Start();
+        }
+        catch
+        {
+            listener.Close();
+            throw;
+        }
+        _listener.Close();
+        _listener = listener;
     }
 
     private async Task LoopAsync()
