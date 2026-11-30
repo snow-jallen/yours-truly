@@ -108,6 +108,12 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
             e.Property(d => d.Status).HasConversion<string>().HasMaxLength(16);
             e.HasIndex(d => new { d.MessageBatchId, d.Status });
             e.HasIndex(d => d.PersonId);
+
+            // The Gmail quota on the Send screen counts e-mails sent in the last day,
+            // on every load and after every send. Without this it reads every delivery
+            // the list has ever made.
+            e.HasIndex(d => new { d.Channel, d.Status, d.SentAt });
+
             e.HasOne(d => d.Person)
                 .WithMany()
                 .HasForeignKey(d => d.PersonId)
