@@ -117,7 +117,6 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
     public const string AnyChannel = "Any channel";
     public const string NoChannelChosen = "No channel chosen";
     public const string AnyMonth = "Any birthday";
-    public const string EachPersonsChoice = "However each person prefers";
 
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private string _channel = AnyChannel;
@@ -166,7 +165,7 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
 
     /// <summary>Overrides everyone's preference for this one send — for something
     /// urgent enough to text the people who would normally be e-mailed.</summary>
-    [ObservableProperty] private string _sendVia = EachPersonsChoice;
+    [ObservableProperty] private Core.Domain.SendVia _sendVia = Core.Domain.SendVia.EachPersonsChoice;
 
     [ObservableProperty] private string _subject = "";
     [ObservableProperty] private string _body = "";
@@ -279,8 +278,7 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
     public ObservableCollection<SendRow> Rows { get; } = [];
     public IReadOnlyList<string> ChannelOptions { get; } =
         [AnyChannel, "Email", "Text", "Phone call", NoChannelChosen];
-    public IReadOnlyList<string> SendViaOptions { get; } =
-        [EachPersonsChoice, "Everyone by email", "Everyone by text", "Everyone by phone call"];
+    public IReadOnlyList<Core.Domain.SendVia> SendViaOptions => Core.Domain.SendVia.All;
 
     public IReadOnlyList<string> MonthOptions { get; } =
         [AnyMonth, "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -382,15 +380,9 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
         finally { VoiceBusy = false; }
     }
 
-    partial void OnSendViaChanged(string value) => Summarise();
+    partial void OnSendViaChanged(Core.Domain.SendVia value) => Summarise();
 
-    private Core.Domain.Channel? Override => SendVia switch
-    {
-        "Everyone by email" => Core.Domain.Channel.Email,
-        "Everyone by text" => Core.Domain.Channel.Text,
-        "Everyone by voice" => Core.Domain.Channel.Voice,
-        _ => null,
-    };
+    private Core.Domain.Channel? Override => SendVia.Channel;
 
     /// <summary>The body as a recipient will read it: signed, once, here — so the
     /// preview, the length shown and what actually leaves are the same string.</summary>
