@@ -342,7 +342,8 @@ public sealed partial class ImportViewModel : ObservableObject
         // Against the list this import is aimed at, which is not necessarily the one
         // open — and on a first run is never one that exists yet.
         await using var db = _services.DbAt(Target!.Path);
-        var plan = await new ImportService(db).PlanAsync(_sheet, mapping, MarkMissingInactive);
+        var plan = await new ImportService(db).PlanAsync(_sheet, mapping, MarkMissingInactive,
+            areaCode: Core.Domain.PhoneNumber.AreaCode(_store.Load().DefaultAreaCode));
         _plan = plan;
 
         InFile = plan.TotalInFile;

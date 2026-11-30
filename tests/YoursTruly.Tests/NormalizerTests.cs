@@ -12,10 +12,21 @@ public sealed class NormalizerTests
     [InlineData("555-0143", "+14355550143", true)]
     public void Turns_a_printed_number_into_one_that_can_be_dialled(string printed, string expected, bool assumed)
     {
-        var (raw, e164, areaCodeAssumed) = Normalizer.ParsePhone(printed);
+        var (raw, e164, areaCodeAssumed) = Normalizer.ParsePhone(printed, areaCode: "435");
         Assert.Equal(printed, raw);
         Assert.Equal(expected, e164);
         Assert.Equal(assumed, areaCodeAssumed);
+    }
+
+    [Fact]
+    public void Seven_digits_are_not_given_an_area_code_nobody_supplied()
+    {
+        // There used to be one written into the code, which dialled one particular
+        // state for everybody whose file left it off.
+        var (raw, e164, assumed) = Normalizer.ParsePhone("555-0143");
+        Assert.Equal("555-0143", raw);
+        Assert.Null(e164);
+        Assert.False(assumed);
     }
 
     [Fact]

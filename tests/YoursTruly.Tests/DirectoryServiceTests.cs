@@ -218,6 +218,31 @@ public sealed class DirectoryServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Seven_digits_take_the_area_code_from_Setup_and_say_so()
+    {
+        using var db = Open();
+        var service = new DirectoryService(db);
+        await service.AddPersonAsync("Winslade", "Verity", null, "555-0150", null, Today, areaCode: "208");
+
+        var verity = Assert.Single(await service.RecipientsAsync());
+        Assert.Equal("+12085550150", verity.Phone);
+        Assert.True(verity.PhoneAreaCodeAssumed);
+        Assert.Equal("208", verity.AssumedAreaCode);
+    }
+
+    [Fact]
+    public async Task Seven_digits_with_no_area_code_set_are_not_dialled_anywhere()
+    {
+        using var db = Open();
+        var service = new DirectoryService(db);
+        await service.AddPersonAsync("Winslade", "Verity", null, "555-0150", null, Today);
+
+        var verity = Assert.Single(await service.RecipientsAsync());
+        Assert.Null(verity.Phone);
+        Assert.Equal(UnreachableReason.MissingAddress, verity.ReachabilityVia(Channel.Text).Reason);
+    }
+
+    [Fact]
     public async Task Saving_the_same_details_twice_adds_nothing_the_second_time()
     {
         using var db = Open();

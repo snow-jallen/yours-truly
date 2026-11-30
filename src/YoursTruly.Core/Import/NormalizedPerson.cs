@@ -32,14 +32,13 @@ public sealed record NormalizedPerson(
 /// birthday without its year, a number a service can dial.</summary>
 public static partial class Normalizer
 {
-    /// <summary>Supplied when a file prints a seven-digit number. Those are flagged so
-    /// the app can ask rather than quietly dial the wrong state.</summary>
-    public const string DefaultAreaCode = "435";
-
+    /// <param name="areaCode">Supplied to a number printed with seven digits, which is
+    /// then marked as assumed. Null — the usual case, since Yours Truly does not know
+    /// where anybody lives — leaves those numbers unreadable rather than guessed.</param>
     public static IReadOnlyList<NormalizedPerson> Normalize(
-        ContactSheet sheet, ImportMapping mapping, string defaultAreaCode = DefaultAreaCode)
+        ContactSheet sheet, ImportMapping mapping, string? areaCode = null)
     {
-        return [.. Everybody(sheet, mapping, defaultAreaCode).Where(p => p.IsNamed)];
+        return [.. Everybody(sheet, mapping, areaCode).Where(p => p.IsNamed)];
     }
 
     /// <summary>How many people the file can reach but cannot name.
@@ -51,26 +50,26 @@ public static partial class Normalizer
     /// import screen says it out loud instead of showing a green button over half a
     /// list.</summary>
     public static int Unnamed(
-        ContactSheet sheet, ImportMapping mapping, string defaultAreaCode = DefaultAreaCode) =>
-        Everybody(sheet, mapping, defaultAreaCode).Count(p => !p.IsNamed && p.CanBeReached);
+        ContactSheet sheet, ImportMapping mapping, string? areaCode = null) =>
+        Everybody(sheet, mapping, areaCode).Count(p => !p.IsNamed && p.CanBeReached);
 
     private static IEnumerable<NormalizedPerson> Everybody(
-        ContactSheet sheet, ImportMapping mapping, string defaultAreaCode)
+        ContactSheet sheet, ImportMapping mapping, string? areaCode)
     {
         // "Ashgrove, Adelaide" or "Adelaide Ashgrove" — decided from the file rather
         // than assumed, and only where the whole name is in one column.
         var nameColumn = mapping.ColumnFor(ImportField.Name);
         var surnameFirst = nameColumn is int c && ContactSheetReader.CommaNames(sheet.Rows, c);
 
-        return sheet.Rows.Select(row => Normalize(row, mapping, surnameFirst, defaultAreaCode));
+        return sheet.Rows.Select(row => Normalize(row, mapping, surnameFirst, areaCode));
     }
 
     private static NormalizedPerson Normalize(
-        SheetRow row, ImportMapping mapping, bool surnameFirst, string defaultAreaCode)
+        SheetRow row, ImportMapping mapping, bool surnameFirst, string? areaCode)
     {
         var (last, first, display) = ReadName(row, mapping, surnameFirst);
         var (month, day) = ParseBirthday(Cell(row, mapping, ImportField.Birthday));
-        var (raw, e164, assumed) = ParsePhone(Cell(row, mapping, ImportField.Phone), defaultAreaCode);
+        var (raw, e164, assumed) = ParsePhone(Cell(row, mapping, ImportField.Phone), areaCode);
 
         return new NormalizedPerson(
             LastName: last,
@@ -156,14 +155,14 @@ public static partial class Normalizer
         ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
     /// <summary>Returns the number as printed, an E.164 form when one can be built,
-    /// and whether an area code had to be supplied.</summary>
+    /// and whether an area code had to be supplied — see <see cref="PhoneNumber"/>.</summary>
     public static (string? Raw, string? E164, bool AreaCodeAssumed) ParsePhone(
-        string? value, string defaultAreaCode = DefaultAreaCode)
+        string? value, string? areaCode = null)
     {
         var raw = Blank(value);
         if (raw is null) return (null, null, false);
 
-        return PhoneNumber.Parse(raw, defaultAreaCode) is { } number
+        return PhoneNumber.Parse(raw, areaCode) is { } number
             ? (raw, number.E164, number.AreaCodeAssumed)
             : (raw, null, false);
     }

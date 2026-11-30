@@ -17,14 +17,14 @@ public sealed class ImportService(AppDbContext db)
         ContactSheet sheet,
         ImportMapping mapping,
         bool deactivateMissing = true,
-        string defaultAreaCode = Normalizer.DefaultAreaCode,
+        string? areaCode = null,
         CancellationToken cancellation = default)
     {
-        var incoming = Normalizer.Normalize(sheet, mapping, defaultAreaCode);
+        var incoming = Normalizer.Normalize(sheet, mapping, areaCode);
         var existing = await DirectoryService.ExistingPeople(db).ToListAsync(cancellation);
         return ImportPlanner.Plan(incoming, existing, mapping, deactivateMissing) with
         {
-            Unnamed = Normalizer.Unnamed(sheet, mapping, defaultAreaCode),
+            Unnamed = Normalizer.Unnamed(sheet, mapping, areaCode),
         };
     }
 
