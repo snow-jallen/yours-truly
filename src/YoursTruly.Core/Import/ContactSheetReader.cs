@@ -128,30 +128,32 @@ public static partial class ContactSheetReader
         var words = line.Words();
         if (words.Count == 0) return true;
 
-        var edge = heading.Layout.Left - 1.5;
+        var edge = heading.Layout.Left - Measures.CellSlack;
         if (words[0].X < edge)
         {
             var gap = Math.Max(1.0, line.TextSize) * PhraseSpace;
             if (line.Runs(gap).Any(r => r.X < edge && r.End >= edge)) return true;
         }
 
-        var text = line.Text;
+        var text = ContactPatterns.Clip(line.Text);
         return PageNumber().IsMatch(text) || RowCount().IsMatch(text) || BareLink().IsMatch(text);
     }
 
     /// <summary>Words closer than this fraction of the text size are one phrase, so a
-    /// footer's "14 Oct 2026" is judged as a whole and not word by word. A little under
-    /// two spaces, as in <see cref="Headings"/>.</summary>
-    private const double PhraseSpace = 0.45;
+    /// footer's "14 Oct 2026" is judged as a whole and not word by word.</summary>
+    private const double PhraseSpace = Measures.PhraseSpace;
 
-    [GeneratedRegex(@"^page\s+\d+(\s+of\s+\d+)?$", RegexOptions.IgnoreCase)]
-    private static partial Regex PageNumber();
+    private static readonly Regex PageNumberPattern =
+        new(@"^page\s+\d+(\s+of\s+\d+)?$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+    private static Regex PageNumber() => PageNumberPattern;
 
-    [GeneratedRegex(@"^(count|total|records|rows)\s*:?\s*\d+$", RegexOptions.IgnoreCase)]
-    private static partial Regex RowCount();
+    private static readonly Regex RowCountPattern =
+        new(@"^(count|total|records|rows)\s*:?\s*\d+$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+    private static Regex RowCount() => RowCountPattern;
 
-    [GeneratedRegex(@"^\S*://\S*$|^www\.\S+$")]
-    private static partial Regex BareLink();
+    private static readonly Regex BareLinkPattern =
+        new(@"^\S*://\S*$|^www\.\S+$", RegexOptions.NonBacktracking);
+    private static Regex BareLink() => BareLinkPattern;
 
     /// <summary>Re-joins a person split across two row groups. A long name can push a
     /// row's wrapped lines far enough apart to read as a break, leaving a fragment

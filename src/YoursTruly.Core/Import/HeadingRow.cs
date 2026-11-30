@@ -21,16 +21,12 @@ public static class Headings
     /// other table — a summary, a key, a smaller table printed above the people.</summary>
     private const int Needed = 2;
 
-    /// <summary>Where a line does not have enough words to say for itself, a gap wider
-    /// than this fraction of the text size is the edge of a column rather than a space
-    /// inside a heading. A space is about 0.28 of the point size, so this is a little
-    /// under two of them.
-    ///
-    /// Only a fallback. It is not safe as a rule: one real export sets "Birth Date",
-    /// "Phone Number" and "Email" four points apart on eight point text, which is
-    /// narrower than two spaces, and any fixed threshold that keeps them apart splits
-    /// "Birth Date" down the middle. Lines with enough words are measured instead.</summary>
-    private const double LooseSpace = 0.45;
+    // Where a line does not have enough words to say for itself, a gap wider than
+    // Measures.PhraseSpace of the text size is the edge of a column rather than a space
+    // inside a heading. Only a fallback: one real export sets "Birth Date", "Phone
+    // Number" and "Email" four points apart on eight point text, which is narrower than
+    // two spaces, and any fixed threshold that keeps them apart splits "Birth Date"
+    // down the middle. Lines with enough words are measured instead.
 
     /// <summary>A gap wider than the text size is not a space, whatever else is true,
     /// so it is left out of the measuring rather than allowed to skew it. One column
@@ -98,7 +94,7 @@ public static class Headings
             if (between <= size * Arguable) gaps.Add(between);
         }
 
-        var gap = PdfTableReader.TwoHeaps(gaps) ?? size * LooseSpace;
+        var gap = Heaps.Split(gaps) ?? size * Measures.PhraseSpace;
         return [.. line.Runs(gap).Where(CouldBeAHeading)];
     }
 

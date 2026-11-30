@@ -63,7 +63,7 @@ public static class PdfTableReader
     /// The catch that a relative rule normally falls into is a page where every row is
     /// a single line: there is only one heap, and any split of it cuts rows in half.
     /// So the two heaps have to be far enough apart to be believed —
-    /// <see cref="Separated"/> — and when they are not, every line is its own row,
+    /// <see cref="Heaps.Split"/> — and when they are not, every line is its own row,
     /// which is exactly right for a page with nothing wrapped on it.</summary>
     public static double RowBreak(IReadOnlyList<TextLine> lines)
     {
@@ -75,7 +75,7 @@ public static class PdfTableReader
         // table, never a wrapped cell. Leaving them in drags the split up the page.
         var considered = gaps.Where(g => g <= size * 4).ToList();
 
-        return TwoHeaps(considered) ?? size * LineAndAHalf;
+        return Heaps.Split(considered) ?? size * LineAndAHalf;
     }
 
     /// <summary>What to use when the page will not say: a gap of more than one and a
@@ -87,69 +87,6 @@ public static class PdfTableReader
     /// and a page with a single spacing on it is one line per row, which is what this
     /// gives.</summary>
     private const double LineAndAHalf = 1.55;
-
-    /// <summary>How much bigger the gap between rows has to be than the gap inside one
-    /// before the two are believed to be different things. A page of single-line rows
-    /// splits into two heaps whose averages are within a few percent of each other;
-    /// a page with wrapped cells does not come close to this.</summary>
-    private const double Separated = 1.35;
-
-    /// <summary>The smallest either heap may be before the split is disbelieved, as a
-    /// count and as a share. A page whose rows are all one line has no small heap, and
-    /// the largest gap on it — the last row before the footer, say — is otherwise split
-    /// off on its own and every row on the page swallows the next.</summary>
-    private const int Fewest = 3;
-    private const double LeastShare = 0.2;
-
-    /// <summary>The threshold between two heaps of measurements, or null when there is
-    /// only one heap and nothing to split.
-    ///
-    /// Asked twice, of two different things: the gaps between lines, where the heaps
-    /// are "inside a wrapped row" and "between rows", and the gaps between words on a
-    /// heading, where they are "a space inside a heading" and "the edge of a column".
-    /// Both are the same question, and neither has an answer that can be written down
-    /// in advance — one real export packs its headings under two spaces apart.</summary>
-    internal static double? TwoHeaps(IReadOnlyList<double> values)
-    {
-        if (values.Count < Fewest * 2) return null;
-
-        var sorted = values.OrderBy(v => v).ToList();
-        var total = sorted.Sum();
-
-        double best = 0, belowSum = 0;
-        double? at = null;
-        for (var i = 0; i < sorted.Count - 1; i++)
-        {
-            belowSum += sorted[i];
-            if (sorted[i + 1] - sorted[i] <= 0) continue;
-
-            var below = i + 1;
-            var above = sorted.Count - below;
-            var meanBelow = belowSum / below;
-            var meanAbove = (total - belowSum) / above;
-
-            // Between-class variance: the split that separates the heaps best.
-            var spread = below * (double)above * Math.Pow(meanBelow - meanAbove, 2);
-            if (spread <= best) continue;
-
-            // The strongest split wins, and then has to be worth believing — not the
-            // strongest believable one. If the clearest division in the data is one
-            // that cannot be trusted, the data is not cleanly in two heaps and no
-            // division should be trusted: two wrapped rows among forty is not evidence
-            // of anything, and the fallback handles it far better than the next-best
-            // split, which would put the line between two kinds of row gap.
-            best = spread;
-            at = Believable(below, above, sorted.Count) && meanAbove / meanBelow >= Separated
-                ? (sorted[i] + sorted[i + 1]) / 2
-                : null;
-        }
-
-        return at;
-    }
-
-    private static bool Believable(int below, int above, int total) =>
-        below >= Fewest && above >= Fewest
-        && below >= total * LeastShare && above >= total * LeastShare;
 
     private static IReadOnlyList<double> Gaps(IReadOnlyList<TextLine> lines)
     {

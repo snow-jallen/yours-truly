@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 namespace YoursTruly.Core.Import;
 
 /// <summary>Reads a page of repeated records — a table row, a card, a form, a stanza of
@@ -24,7 +22,7 @@ namespace YoursTruly.Core.Import;
 ///     record puts the name in the same place relative to its address, and that beats any
 ///     per-record guess: it is what tells a name column from an affiliation column, and
 ///     what lets a one-word name win over the "Rebel Alliance" printed beside it.</summary>
-public static partial class RecordReader
+public static class RecordReader
 {
     /// <summary>Below this many anchors there is no repetition to find the pattern in.</summary>
     private const int FewestRecords = 2;
@@ -44,9 +42,9 @@ public static partial class RecordReader
 
         // An address is the better anchor — it is unique to a person and unmistakable.
         // A phone number will do where a file carries no addresses at all.
-        var anchors = runs.Where(r => Email().IsMatch(r.Text)).ToList();
+        var anchors = runs.Where(r => ContactPatterns.HasEmail(r.Text)).ToList();
         var byEmail = anchors.Count >= FewestRecords;
-        if (!byEmail) anchors = runs.Where(r => Phone().IsMatch(r.Text)).ToList();
+        if (!byEmail) anchors = runs.Where(r => ContactPatterns.HasPhone(r.Text)).ToList();
         if (anchors.Count < FewestRecords) return null;
 
         var (sx, sy) = Spacing(anchors);
@@ -59,11 +57,11 @@ public static partial class RecordReader
             var own = mine[anchor];
             var name = NameFor(anchor, runs, own, agreed, sx, sy);
             var mail = byEmail
-                ? Email().Match(anchor.Text).Value
-                : own.Select(r => Email().Match(r.Text)).FirstOrDefault(m => m.Success)?.Value ?? "";
+                ? ContactPatterns.FindEmail(anchor.Text) ?? ""
+                : own.Select(r => ContactPatterns.FindEmail(r.Text)).FirstOrDefault(m => m is not null) ?? "";
             var tel = byEmail
-                ? own.Select(r => Phone().Match(r.Text)).FirstOrDefault(m => m.Success)?.Value.Trim() ?? ""
-                : Phone().Match(anchor.Text).Value.Trim();
+                ? own.Select(r => ContactPatterns.FindPhone(r.Text)).FirstOrDefault(m => m is not null) ?? ""
+                : ContactPatterns.FindPhone(anchor.Text) ?? "";
 
             people.Add(new SheetRow([name ?? "", mail, tel], anchor.Page));
         }
@@ -78,7 +76,7 @@ public static partial class RecordReader
             {
                 var size = line.TextSize;
                 if (size <= 0) continue;
-                foreach (var run in line.Runs(size * 1.2))
+                foreach (var run in line.Runs(size * Measures.RunSpace))
                     runs.Add(new Run(run.X, line.Baseline, page + 1, run.Text));
             }
         return runs;
@@ -166,9 +164,4 @@ public static partial class RecordReader
             .FirstOrDefault(n => n is not null);
     }
 
-    [GeneratedRegex(@"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")]
-    private static partial Regex Email();
-
-    [GeneratedRegex(@"(?<![\d-])(\+?1[ .\-]?)?\(?\d{3}\)?[ .\-]\d{3}[ .\-]\d{4}(?![\d-])")]
-    private static partial Regex Phone();
 }

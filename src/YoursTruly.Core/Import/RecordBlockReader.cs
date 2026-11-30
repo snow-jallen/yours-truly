@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 namespace YoursTruly.Core.Import;
 
 /// <summary>Reads a printed directory that is not a table: blocks of people, several
@@ -22,7 +20,7 @@ namespace YoursTruly.Core.Import;
 ///
 /// Three text sizes carry the whole structure, and they are read off the document
 /// rather than written down: the heading, the names, and the details under them.</summary>
-public static partial class RecordBlockReader
+public static class RecordBlockReader
 {
     /// <summary>Two runs within this many points of each other are in the same band.
     /// Bands on a real printout are a hundred points apart; the slack is for a name
@@ -151,10 +149,8 @@ public static partial class RecordBlockReader
                 }
 
                 if (given is null) continue;
-                if (mail.Length == 0 && EmailAnywhere().Match(run.Text) is { Success: true } m)
-                    mail = m.Value;
-                if (tel.Length == 0 && PhoneAnywhere().Match(run.Text) is { Success: true } t)
-                    tel = t.Value.Trim();
+                if (mail.Length == 0 && ContactPatterns.FindEmail(run.Text) is { } m) mail = m;
+                if (tel.Length == 0 && ContactPatterns.FindPhone(run.Text) is { } t) tel = t;
             }
 
             if (given is not null) yield return Person(surname, given, mail, tel);
@@ -164,11 +160,6 @@ public static partial class RecordBlockReader
     private static SheetRow Person(string surname, string given, string mail, string tel) =>
         new([$"{surname}, {given}", mail, tel], 1);
 
-    private static bool Same(double a, double b) => Math.Abs(a - b) < 0.6;
+    private static bool Same(double a, double b) => Math.Abs(a - b) < Measures.SameSize;
 
-    [GeneratedRegex(@"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")]
-    private static partial Regex EmailAnywhere();
-
-    [GeneratedRegex(@"(?<![\d-])(\+?1[ .\-]?)?\(?\d{3}\)?[ .\-]\d{3}[ .\-]\d{4}(?![\d-])")]
-    private static partial Regex PhoneAnywhere();
 }
