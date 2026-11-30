@@ -38,7 +38,7 @@
     <PackageVersion Include="Twilio" Version="8.2.0" />
     <!-- Velopack: keep in step with vpk in dotnet-tools.json. The tool that packs a
          release and the library that reads it are one project's two halves. -->
-    <PackageVersion Include="Velopack" Version="1.2.0" />
+    <PackageVersion Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 
   <!-- Not referenced directly by anything: MimeKit, under MailKit, asks for 10.0.0,
