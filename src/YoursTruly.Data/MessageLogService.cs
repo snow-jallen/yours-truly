@@ -32,7 +32,8 @@ public sealed record SentBatch(
     public int PeopleReached { get; init; }
 
     /// <summary>People none of whose copies went and none of whose was in flight when
-    /// it stopped — who "Try again" and "Send to the rest" are for.</summary>
+    /// it stopped — who "Try again" and "Send to the rest" are for. Counted across every
+    /// send of this same message, so once a later one reaches them they are not missed.</summary>
     public int PeopleMissed { get; init; }
 
     /// <summary>Somebody did not get it, or it did not finish: the row is amber.</summary>
@@ -162,8 +163,12 @@ public sealed class MessageLogService(AppDbContext db)
                 People = b.Deliveries.Select(d => d.PersonId).Distinct().Count(),
                 PeopleReached = b.Deliveries.Where(d => d.Status == DeliveryStatus.Sent)
                     .Select(d => d.PersonId).Distinct().Count(),
+                // Across every send of this message, so once "Send to the rest" has
+                // reached them this one stops offering them again.
                 PeopleMissed = b.Deliveries
-                    .Where(d => !b.Deliveries.Any(o => o.PersonId == d.PersonId
+                    .Where(d => !db.MessageDeliveries.Any(o => o.PersonId == d.PersonId
+                        && (o.MessageBatchId == (b.FollowsBatchId ?? b.Id)
+                            || o.MessageBatch!.FollowsBatchId == (b.FollowsBatchId ?? b.Id))
                         && (o.Status == DeliveryStatus.Sent || o.Status == DeliveryStatus.Pending)))
                     .Select(d => d.PersonId).Distinct().Count(),
             })
@@ -202,21 +207,29 @@ public sealed class MessageLogService(AppDbContext db)
     ///
     /// Pending is different since deliveries have been written down before being
     /// attempted: it means the message was with the sender when the send stopped. Those
-    /// people are in <see cref="EarlierSend.MaybeReceived"/> instead.</summary>
+    /// people are in <see cref="EarlierSend.MaybeReceived"/> instead.
+    ///
+    /// Both are counted across every send of this same message — the first, and each
+    /// "Try again" or "Send to the rest" that followed it — so a retry of a send whose
+    /// rest have since been sent to does not tick them all again.</summary>
     public async Task<EarlierSend?> EarlierSendAsync(Guid batchId, CancellationToken cancellation = default)
     {
         var batch = await db.MessageBatches.AsNoTracking()
             .FirstOrDefaultAsync(b => b.Id == batchId, cancellation);
         if (batch is null) return null;
 
-        var received = await db.MessageDeliveries
-            .Where(d => d.MessageBatchId == batchId && d.Status == DeliveryStatus.Sent)
+        var root = batch.FollowsBatchId ?? batch.Id;
+        var chain = db.MessageDeliveries
+            .Where(d => d.MessageBatchId == root || d.MessageBatch!.FollowsBatchId == root);
+
+        var received = await chain
+            .Where(d => d.Status == DeliveryStatus.Sent)
             .Select(d => d.PersonId)
             .Distinct()
             .ToListAsync(cancellation);
 
-        var maybe = await db.MessageDeliveries
-            .Where(d => d.MessageBatchId == batchId && d.Status == DeliveryStatus.Pending)
+        var maybe = await chain
+            .Where(d => d.Status == DeliveryStatus.Pending)
             .Select(d => d.PersonId)
             .Distinct()
             .ToListAsync(cancellation);

@@ -178,6 +178,35 @@ public sealed class SendingTests : IDisposable
         Assert.True(history.CanRetry);
     });
 
+    /// <summary>Once "Send to the rest" has reached them, the send that stopped has
+    /// nobody left to offer — it once went on ticking all of them again.</summary>
+    [Fact]
+    public Task After_sending_to_the_rest_the_stopped_send_offers_nobody_again() => With(async rig =>
+    {
+        rig.Email.Before = n =>
+        {
+            if (n == 1) rig.Session.Stop();
+            return Task.CompletedTask;
+        };
+        rig.Send.Subject = "Practice";
+        rig.Send.Body = "Practice is Friday.";
+        await rig.Send.SendCommand.ExecuteAsync(null);
+        rig.Email.Before = null;
+        var stopped = rig.Session.LastBatch!.Value;
+
+        await rig.Model.ShowHistoryAsync();
+        await ((HistoryViewModel)rig.Model.Current).TryAgainCommand.ExecuteAsync(null);
+        Assert.Single(rig.Send.Rows, r => r.IsSelected);
+        await rig.Send.SendCommand.ExecuteAsync(null);
+        Assert.Equal(3, rig.Email.Sent.Count);
+
+        await rig.Model.ShowHistoryAsync();
+        var history = (HistoryViewModel)rig.Model.Current;
+        await history.Batches.Single(r => r.Batch.Id == stopped).OpenCommand.ExecuteAsync(null);
+        Assert.Equal("", history.RetryLabel);
+        Assert.False(history.CanRetry);
+    });
+
     /// <summary>Something breaking part way is said plainly, without the exception's
     /// words, and without the old promise that nothing would go out twice — pressing
     /// Send again would send it to everybody again.</summary>

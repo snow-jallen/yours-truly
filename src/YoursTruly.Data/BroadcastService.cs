@@ -2,6 +2,7 @@ using YoursTruly.Core.Diagnostics;
 using YoursTruly.Core.Domain;
 using YoursTruly.Data.Entities;
 using YoursTruly.Messaging;
+using Microsoft.EntityFrameworkCore;
 
 namespace YoursTruly.Data;
 
@@ -93,7 +94,10 @@ public sealed class BroadcastService(
     /// When a channel fails in a way that will fail for everyone — a wrong password,
     /// an account at its daily limit (<see cref="SendOutcome.StopsRoute"/>) — or was
     /// never set up, the rest of that channel is marked as not sent with one reason,
-    /// without trying or waiting, and the other channels carry on.</summary>
+    /// without trying or waiting, and the other channels carry on.
+    ///
+    /// <paramref name="follows"/> is the earlier send of this same message that this one
+    /// finishes, so who has it is counted across both.</summary>
     public async Task<MessageBatch> SendAsync(
         string subject,
         string body,
@@ -103,14 +107,23 @@ public sealed class BroadcastService(
         Channel? via = null,
         string? voiceRecordingUrl = null,
         bool speakAloud = false,
+        Guid? follows = null,
         CancellationToken cancellation = default)
     {
+        // The first send of the chain, so a retry of a retry still points at the start.
+        Guid? root = null;
+        if (follows is { } earlier)
+            root = await db.MessageBatches.Where(b => b.Id == earlier)
+                .Select(b => (Guid?)(b.FollowsBatchId ?? b.Id))
+                .FirstOrDefaultAsync(cancellation);
+
         var batch = new MessageBatch
         {
             Subject = string.IsNullOrWhiteSpace(subject) ? null : subject,
             Body = body,
             VoiceRecordingPath = voiceRecordingUrl,
             AudienceDescription = audienceDescription,
+            FollowsBatchId = root,
         };
         db.MessageBatches.Add(batch);
         await db.SaveChangesAsync(cancellation);

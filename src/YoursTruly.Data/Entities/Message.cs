@@ -20,6 +20,13 @@ public class MessageBatch
     /// e.g. "U12 Blue (41)".</summary>
     public required string AudienceDescription { get; set; }
 
+    /// <summary>The first send of this same message, when this one finishes it — "Try
+    /// again", "Send to the rest", "Send this to more people". Always the first of the
+    /// chain, never a later link, so every send of one message is that send plus the
+    /// ones pointing at it. Who has a message is counted across the chain: otherwise a
+    /// stopped send keeps offering "Send to the rest" after the rest have it.</summary>
+    public Guid? FollowsBatchId { get; set; }
+
     public List<MessageDelivery> Deliveries { get; set; } = [];
 }
 
