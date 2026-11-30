@@ -31,6 +31,16 @@ public sealed class AppServices
     /// install, where there was never a list to open.</summary>
     public string? OpenProblem { get; private set; }
 
+    /// <summary>What went wrong reading the settings at start-up, if anything — said at
+    /// the top of Setup. Captured here because this is the first read: a damaged file is
+    /// set aside by it, and every later read finds a fresh one with nothing to report.</summary>
+    public string? SettingsProblem { get; private init; }
+
+    /// <summary>The last import, while it can still be taken back: set when one lands,
+    /// offered on the People screen, and cleared once it is undone or another list is
+    /// opened. Null after an import into a brand-new list, which had nothing to go back to.</summary>
+    public ViewModels.ImportUndo? LastImport { get; set; }
+
     /// <summary>Where the copy of the open list went when opening it meant upgrading it
     /// from an older version of the app. Null when it did not need upgrading.</summary>
     public string? UpgradeBackup { get; private set; }
@@ -64,13 +74,14 @@ public sealed class AppServices
                 : Path.Combine(Path.GetDirectoryName(settingsFile) ?? ".", "logs"));
         if (settingsPath is null && logsFolder is null) AppPaths.MoveOldLogs();
 
-        var settings = new SettingsStore(settingsFile).Load();
+        var reading = new SettingsStore(settingsFile);
+        var settings = reading.Load();
         var remembered = Blank(settings.DatabasePath);
         var missing = remembered is not null && !File.Exists(remembered);
 
         var chosen = databasePath ?? (missing ? null : remembered);
 
-        var services = new AppServices(settingsFile, logs);
+        var services = new AppServices(settingsFile, logs) { SettingsProblem = reading.Problem };
         Log.UseForApp(services.Activity);
 
         if (chosen is null)
@@ -200,6 +211,10 @@ public interface IDatabasePicker
 {
     Task<string?> PickExistingAsync();
     Task<string?> PickNewAsync();
+
+    /// <summary>The same, offering a name to start from — the imported file's, say, so
+    /// "spring-roster.pdf" becomes "spring-roster.db" rather than "new-list.db".</summary>
+    Task<string?> PickNewAsync(string suggestedName) => PickNewAsync();
 }
 
 /// <summary>Same again for the clipboard, which lives on the window.</summary>

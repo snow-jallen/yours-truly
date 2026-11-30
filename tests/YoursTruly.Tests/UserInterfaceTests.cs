@@ -1117,7 +1117,7 @@ public sealed class UserInterfaceTests : IDisposable
 
             await groups.Members[0].ActCommand.ExecuteAsync(null);
             Assert.Equal(2, groups.Members.Count);
-            Assert.Contains("still in the directory", groups.Status, StringComparison.Ordinal);
+            Assert.Contains("still on your list", groups.Status, StringComparison.Ordinal);
 
             // A second group with the same name is refused by pointing at the first.
             groups.NewGroupName = "choir";
@@ -1388,7 +1388,7 @@ public sealed class UserInterfaceTests : IDisposable
             Assert.False(setup.IsDirty);
             Assert.Equal("Everything here is saved.", setup.SaveHint);
 
-            setup.Signature = "Jonathan Allen";
+            setup.DisplayName = "Jonathan";
             Assert.True(setup.IsDirty);
             Assert.Contains("not saved", setup.SaveHint, StringComparison.Ordinal);
 

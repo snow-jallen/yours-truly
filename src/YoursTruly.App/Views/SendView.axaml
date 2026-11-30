@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:YoursTruly.App.ViewModels"
+             xmlns:views="using:YoursTruly.App.Views"
              xmlns:core="using:YoursTruly.Core.Domain"
              x:Class="YoursTruly.App.Views.SendView"
              x:DataType="vm:SendViewModel">
@@ -26,12 +27,13 @@
              row of six controls runs out of width and pushes the search box off the
              left edge of the screen. -->
         <StackPanel Grid.Row="0" Spacing="8" Margin="0,0,0,10">
-          <TextBox Text="{Binding Search}"
+          <TextBox Name="SendSearch" Text="{Binding Search}" AutomationProperties.Name="Search people"
                    PlaceholderText="Search a name, email, phone or note"/>
           <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
             <!-- Several groups can be ticked at once, so this is a list of ticks in a
                  flyout rather than a ComboBox, which can only ever hold one. -->
             <DropDownButton Name="GroupPicker" Classes="picker" MinWidth="150" MaxWidth="240"
+                            AutomationProperties.Name="{Binding GroupLabel, StringFormat='Groups: {0}'}"
                             VerticalAlignment="Top"
                             HorizontalContentAlignment="Left">
               <TextBlock Text="{Binding GroupLabel}" TextTrimming="CharacterEllipsis"/>
@@ -64,22 +66,29 @@
               </DropDownButton.Flyout>
             </DropDownButton>
             <ComboBox MinWidth="140" ItemsSource="{Binding ChannelOptions}"
+                      AutomationProperties.Name="Only people who chose"
                       SelectedItem="{Binding Channel}"/>
             <ComboBox MinWidth="120" ItemsSource="{Binding MonthOptions}"
+                      AutomationProperties.Name="Birthday month"
                       SelectedItem="{Binding BirthdayMonth}"/>
             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
               <TextBlock Text="Age" VerticalAlignment="Center" FontSize="12.5"
                          Foreground="{DynamicResource Ink2}"/>
-              <TextBox Width="56" Text="{Binding MinAge}" PlaceholderText="any"/>
+              <TextBox Width="56" Text="{Binding MinAge}" PlaceholderText="any"
+                       AutomationProperties.Name="Youngest age"/>
               <TextBlock Text="to" VerticalAlignment="Center" FontSize="12.5"
                          Foreground="{DynamicResource Ink2}"/>
-              <TextBox Width="56" Text="{Binding MaxAge}" PlaceholderText="any"/>
+              <TextBox Width="56" Text="{Binding MaxAge}" PlaceholderText="any"
+                       AutomationProperties.Name="Oldest age"/>
             </StackPanel>
             <Button Content="Clear" Command="{Binding ClearFiltersCommand}"/>
             <!-- Beside the group picker rather than in the selection bar, which has no
                  room left: it pushed the selected count off the edge of the window. -->
             <Button Content="Save ticked as a group…" Command="{Binding StartSavingGroupCommand}"/>
           </WrapPanel>
+
+          <TextBlock Classes="para alert" Text="{Binding AgeProblem}" FontSize="12"
+                     Foreground="{DynamicResource Crit}" IsVisible="{Binding HasAgeProblem}"/>
 
           <!-- Naming a group for the people ticked below. A new name makes one; the
                name of an existing group adds to it. -->
@@ -89,17 +98,20 @@
               <TextBlock Classes="eyebrow" Text="SAVE THE TICKED PEOPLE AS A GROUP"
                          Foreground="{DynamicResource AccentInk}"/>
               <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                <TextBox Grid.Column="0" Text="{Binding NewGroupName}"
-                         PlaceholderText="Activities committee" MaxLength="60"/>
-                <Button Grid.Column="1" Classes="primary" Content="Save group"
+                <TextBox Grid.Column="0" Name="NewGroupBox" Text="{Binding NewGroupName}"
+                         views:FocusWhen.Open="{Binding SavingGroup}"
+                         AutomationProperties.Name="Name of the group"
+                         PlaceholderText="e.g. Coaches" MaxLength="60"/>
+                <Button Grid.Column="1" Classes="primary" Content="Save group" IsDefault="{Binding SavingGroup}"
                         Command="{Binding SaveGroupCommand}"/>
-                <Button Grid.Column="2" Content="Cancel" Command="{Binding CancelSavingGroupCommand}"/>
+                <Button Grid.Column="2" Content="Cancel" IsCancel="{Binding SavingGroup}"
+                        Command="{Binding CancelSavingGroupCommand}"/>
               </Grid>
               <TextBlock FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource AccentInk}"
                          Text="Type a new name to start a group, or the name of one you already have to add these people to it."/>
             </StackPanel>
           </Border>
-          <TextBlock Text="{Binding GroupStatus}" FontSize="12" TextWrapping="Wrap"
+          <TextBlock Classes="status" Text="{Binding GroupStatus}" FontSize="12" TextWrapping="Wrap"
                      Foreground="{DynamicResource Ink2}" IsVisible="{Binding GroupStatus.Length}"/>
 
           <!-- Opened from Sent messages: says why some people are unticked, so a list
@@ -134,6 +146,7 @@
               <TextBlock Text="Send" VerticalAlignment="Center" FontSize="12.5"
                          Foreground="{DynamicResource AccentInk}"/>
               <ComboBox MinWidth="200" ItemsSource="{Binding SendViaOptions}"
+                        AutomationProperties.Name="Send"
                         SelectedItem="{Binding SendVia}"/>
             </StackPanel>
             <TextBlock Text="{Binding SelectedLine}" FontWeight="SemiBold"
@@ -144,30 +157,66 @@
         <Border Grid.Row="2" Classes="card" CornerRadius="0,0,9,9" Padding="0" ClipToBounds="True">
           <Grid RowDefinitions="Auto,*">
             <Border Grid.Row="0" Classes="header">
-              <Grid ColumnDefinitions="36,2.2*,0.45*,0.75*,Auto,1.9*">
+              <Grid>
+                <!-- The name keeps a minimum: at the narrowest window "where it goes"
+                     gives way first, rather than names shrinking to a letter and the
+                     headings running into each other. -->
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="36"/>
+                  <ColumnDefinition Width="2.2*" MinWidth="100"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="1.9*"/>
+                </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0" Classes="colhead" Text=""/>
-                <Button Grid.Column="1" Classes="sortable" Content="NAME"
+                <Button Grid.Column="1" Classes="sortable" Content="{Binding Headers.Name}" ClipToBounds="True"
+                        AutomationProperties.Name="{Binding Headers.NameSpoken}"
                         Command="{Binding SortByCommand}" CommandParameter="name"/>
-                <Button Grid.Column="2" Classes="sortable" Content="AGE"
+                <!-- Age and birthday are fixed widths in Auto columns, so a list with
+                     neither drops both columns entirely rather than leaving dashes. -->
+                <Button Grid.Column="2" Classes="sortable" Content="{Binding Headers.Age}" Width="52"
+                        IsVisible="{Binding HasAges}"
+                        AutomationProperties.Name="{Binding Headers.AgeSpoken}"
                         Command="{Binding SortByCommand}" CommandParameter="age"/>
-                <Button Grid.Column="3" Classes="sortable" Content="BIRTHDAY"
+                <Button Grid.Column="3" Classes="sortable" Content="{Binding Headers.Birthday}" Width="84"
+                        IsVisible="{Binding HasBirthdays}"
+                        AutomationProperties.Name="{Binding Headers.BirthdaySpoken}"
                         Command="{Binding SortByCommand}" CommandParameter="birthday"/>
                 <!-- Same width and margin as the chips below, so this Auto column and
                      that one come out the same and the labels sit over their columns. -->
-                <Button Grid.Column="4" Classes="sortable" Content="SEND BY"
-                        Width="168" Margin="0,0,18,0"
+                <Button Grid.Column="4" Classes="sortable" Content="{Binding Headers.Channel}"
+                        Width="196" Margin="0,0,18,0"
+                        AutomationProperties.Name="{Binding Headers.ChannelSpoken}"
                         Command="{Binding SortByCommand}" CommandParameter="channel"/>
-                <TextBlock Grid.Column="5" Classes="colhead" Text="GOES TO"/>
+                <TextBlock Grid.Column="5" Classes="colhead" Text="GOES TO" ClipToBounds="True"/>
               </Grid>
             </Border>
             <ScrollViewer Grid.Row="1" Name="RecipientScroller" MinHeight="170"
                           VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
-              <ItemsControl ItemsSource="{Binding Rows}">
+              <!-- One Tab stop for the whole list, and the arrow keys inside it, so the
+                   message box is a few presses from the search box rather than three
+                   per person away. -->
+              <ItemsControl ItemsSource="{Binding Rows}" Name="RecipientList"
+                            KeyboardNavigation.TabNavigation="Once"
+                            XYFocus.NavigationModes="Keyboard">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:SendRow">
                     <Border Classes="row">
-                      <Grid ColumnDefinitions="36,2.2*,0.45*,0.75*,Auto,1.9*">
-                        <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"/>
+                      <Grid>
+                <!-- The name keeps a minimum: at the narrowest window "where it goes"
+                     gives way first, rather than names shrinking to a letter and the
+                     headings running into each other. -->
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="36"/>
+                  <ColumnDefinition Width="2.2*" MinWidth="100"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="1.9*"/>
+                </Grid.ColumnDefinitions>
+                        <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"
+                                  AutomationProperties.Name="{Binding Name}"/>
                         <!-- The right margin is the gap before AGE: without it a name that
                              only just fits runs into the age with nothing between them. -->
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1"
@@ -178,25 +227,31 @@
                                      IsVisible="{Binding HasNote}" TextTrimming="CharacterEllipsis"
                                      Foreground="{DynamicResource ChVoice}"/>
                         </StackPanel>
-                        <TextBlock Grid.Column="2" Text="{Binding Age}" Classes="mono"
+                        <TextBlock Grid.Column="2" Text="{Binding Age}" Classes="mono" Width="52"
+                                   IsVisible="{Binding $parent[ItemsControl].((vm:SendViewModel)DataContext).HasAges}"
                                    Foreground="{DynamicResource Ink2}" VerticalAlignment="Center"/>
-                        <TextBlock Grid.Column="3" Text="{Binding Birthday}" Classes="mono"
+                        <TextBlock Grid.Column="3" Text="{Binding Birthday}" Classes="mono" Width="84"
+                                   IsVisible="{Binding $parent[ItemsControl].((vm:SendViewModel)DataContext).HasBirthdays}"
                                    Foreground="{DynamicResource Ink3}" VerticalAlignment="Center"/>
                         <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center"
                                     Margin="0,0,18,0">
-                          <Button Classes="chip first email" Classes.on="{Binding IsEmail}"
-                                  Content="Email" Command="{Binding ChooseEmailCommand}"/>
-                          <Button Classes="chip text" Classes.on="{Binding IsText}"
-                                  Content="Text" Command="{Binding ChooseTextCommand}"/>
-                          <Button Classes="chip last voice" Classes.on="{Binding IsVoice}"
-                                  Content="Call" Command="{Binding ChooseVoiceCommand}"/>
+                          <ToggleButton Classes="chip first email" IsChecked="{Binding IsEmail, Mode=OneWay}"
+                                        AutomationProperties.Name="{Binding EmailLabel}"
+                                        Content="Email" Command="{Binding ChooseEmailCommand}"/>
+                          <ToggleButton Classes="chip text" IsChecked="{Binding IsText, Mode=OneWay}"
+                                        AutomationProperties.Name="{Binding TextLabel}"
+                                        Content="Text" Command="{Binding ChooseTextCommand}"/>
+                          <ToggleButton Classes="chip last voice" IsChecked="{Binding IsVoice, Mode=OneWay}"
+                                        AutomationProperties.Name="{Binding CallLabel}"
+                                        Content="Call" Command="{Binding ChooseVoiceCommand}"/>
                         </StackPanel>
                         <Grid Grid.Column="5" ColumnDefinitions="Auto,*" ColumnSpacing="5">
                           <TextBlock Grid.Column="0" Text="&#x26A0;" FontSize="12"
+                                     AutomationProperties.AccessibilityView="Raw"
                                      IsVisible="{Binding !CanReceive}"
                                      Foreground="{DynamicResource Crit}" VerticalAlignment="Center"/>
                           <TextBlock Grid.Column="1" Text="{Binding GoesTo}" Classes="mono"
-                                     ToolTip.Tip="{Binding GoesTo}"
+                                     ToolTip.Tip="{Binding GoesTo}" AutomationProperties.HelpText="{Binding GoesTo}"
                                      TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                         </Grid>
                       </Grid>

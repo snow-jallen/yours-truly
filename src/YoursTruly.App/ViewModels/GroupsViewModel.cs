@@ -15,6 +15,9 @@ public sealed partial class GroupRow(GroupSummary group, Action<GroupRow> open) 
     public string Name => Group.Name;
     public string Count => Group.Members == 1 ? "1 person" : $"{Group.Members} people";
 
+    /// <summary>What a screen reader says for the row: "Choir, 2 people".</summary>
+    public string Spoken => $"{Name}, {Count}";
+
     [ObservableProperty] private bool _isSelected;
 
     [RelayCommand] private void Open() => open(this);
@@ -34,6 +37,10 @@ public sealed partial class GroupPersonRow(Recipient person, Func<GroupPersonRow
     /// <summary>Kept in the group, but a message would not reach them — said here so
     /// the count on the Send button is no surprise.</summary>
     public bool HasLeft => !Person.IsActive;
+
+    // Named for the person, so a list of "Add, Add, Add" can be told apart by ear.
+    public string TakeOutLabel => $"Take {Person.FullName} out of this group";
+    public string AddLabel => $"Add {Person.FullName} to this group";
 
     [RelayCommand] private Task Act() => act(this);
 }
@@ -63,7 +70,7 @@ public sealed partial class GroupsViewModel(AppServices services, Func<Guid, Tas
     public bool NoGroups => Loaded && Groups.Count == 0;
     public bool NothingChosen => Loaded && Groups.Count > 0 && Selected is null;
     public bool AnyCandidates => Candidates.Count > 0;
-    public string DeleteLine => $"Delete “{Selected?.Name}”? The people in it stay in the directory; only the group goes.";
+    public string DeleteLine => $"Delete “{Selected?.Name}”? The people in it stay on your list; only the group goes.";
 
     partial void OnSelectedChanged(GroupRow? value)
     {
@@ -116,7 +123,7 @@ public sealed partial class GroupsViewModel(AppServices services, Func<Guid, Tas
             ? "Nobody is in this group yet. Find people below and add them."
             : left == 0
                 ? Plural(Members.Count)
-                : $"{Plural(Members.Count)}. {left} no longer in the directory, so a message would skip them.";
+                : $"{Plural(Members.Count)}. {left} no longer listed, so a message would skip them.";
         ShowCandidates();
     }
 
@@ -133,7 +140,7 @@ public sealed partial class GroupsViewModel(AppServices services, Func<Guid, Tas
             foreach (var person in matching.Take(MostCandidates)) Candidates.Add(new GroupPersonRow(person, AddAsync));
 
             CandidateLine = matching.Count == 0
-                ? (string.IsNullOrWhiteSpace(AddSearch) ? "Everyone in the directory is already in this group." : "Nobody else matches that.")
+                ? (string.IsNullOrWhiteSpace(AddSearch) ? "Everyone on your list is already in this group." : "Nobody else matches that.")
                 : matching.Count > MostCandidates
                     ? $"Showing {MostCandidates} of {matching.Count}. Search to narrow it down."
                     : $"{Plural(matching.Count)} not in this group{(string.IsNullOrWhiteSpace(AddSearch) ? "" : " match")}.";
@@ -145,12 +152,12 @@ public sealed partial class GroupsViewModel(AppServices services, Func<Guid, Tas
     private async Task CreateGroupAsync()
     {
         var name = GroupName.Clean(NewGroupName);
-        if (name is null) { Status = "Give the new group a name first, such as “Activities committee”."; return; }
+        if (name is null) { Status = "Give the new group a name first, such as “Coaches”."; return; }
 
-        GroupSaved saved;
-        await using (var db = services.Db())
-            saved = await new GroupService(db).SaveMembersAsync(name, []);
-        Log.Record("group.create", Log.Details(("group", saved.Group.Id), ("created", saved.Created)));
+        GroupSaved? saved = null;
+        if (!await TryAsync("group.create", async db => saved = await new GroupService(db).SaveMembersAsync(name, [])))
+            return;
+        Log.Record("group.create", Log.Details(("group", saved!.Group.Id), ("created", saved.Created)));
 
         NewGroupName = "";
         Status = saved.Created
@@ -165,9 +172,9 @@ public sealed partial class GroupsViewModel(AppServices services, Func<Guid, Tas
         if (Selected is not { } group) return;
         if (GroupName.Clean(EditName) == group.Name) return;
 
-        GroupNameProblem problem;
-        await using (var db = services.Db())
-            problem = await new GroupService(db).RenameAsync(group.Id, EditName);
+        var problem = GroupNameProblem.None;
+        if (!await TryAsync("group.rename", async db => problem = await new GroupService(db).RenameAsync(group.Id, EditName)))
+            return;
         Log.Record("group.rename", Log.Details(("group", group.Id), ("problem", problem.ToString())));
 
         Status = problem switch
@@ -182,8 +189,7 @@ public sealed partial class GroupsViewModel(AppServices services, Func<Guid, Tas
     private async Task AddAsync(GroupPersonRow row)
     {
         if (Selected is not { } group) return;
-        await using (var db = services.Db())
-            await new GroupService(db).AddMembersAsync(group.Id, [row.Id]);
+        if (!await TryAsync("group.add", db => new GroupService(db).AddMembersAsync(group.Id, [row.Id]))) return;
         Log.Record("group.add", Log.Details(("group", group.Id), ("added", 1)));
         Status = $"Added {row.Person.FullName}.";
         await LoadAsync(group.Id);
@@ -193,9 +199,10 @@ public sealed partial class GroupsViewModel(AppServices services, Func<Guid, Tas
     private async Task AddAllShownAsync()
     {
         if (Selected is not { } group || Candidates.Count == 0) return;
-        int added;
-        await using (var db = services.Db())
-            added = await new GroupService(db).AddMembersAsync(group.Id, Candidates.Select(c => c.Id));
+        var added = 0;
+        var ids = Candidates.Select(c => c.Id).ToList();
+        if (!await TryAsync("group.add", async db => added = await new GroupService(db).AddMembersAsync(group.Id, ids)))
+            return;
         Log.Record("group.add", Log.Details(("group", group.Id), ("added", added)));
         Status = $"Added {Plural(added)}.";
         AddSearch = "";
@@ -205,10 +212,9 @@ public sealed partial class GroupsViewModel(AppServices services, Func<Guid, Tas
     private async Task RemoveAsync(GroupPersonRow row)
     {
         if (Selected is not { } group) return;
-        await using (var db = services.Db())
-            await new GroupService(db).RemoveMembersAsync(group.Id, [row.Id]);
+        if (!await TryAsync("group.remove", db => new GroupService(db).RemoveMembersAsync(group.Id, [row.Id]))) return;
         Log.Record("group.remove", Log.Details(("group", group.Id), ("removed", 1)));
-        Status = $"Took {row.Person.FullName} out of “{group.Name}”. They are still in the directory.";
+        Status = $"Took {row.Person.FullName} out of “{group.Name}”. They are still on your list.";
         await LoadAsync(group.Id);
     }
 
@@ -222,11 +228,10 @@ public sealed partial class GroupsViewModel(AppServices services, Func<Guid, Tas
     private async Task DeleteAsync()
     {
         if (Selected is not { } group) return;
-        await using (var db = services.Db())
-            await new GroupService(db).DeleteAsync(group.Id);
+        if (!await TryAsync("group.delete", db => new GroupService(db).DeleteAsync(group.Id))) return;
         Log.Record("group.delete", Log.Details(("group", group.Id)));
 
-        Status = $"Deleted “{group.Name}”. Nobody was removed from the directory.";
+        Status = $"Deleted “{group.Name}”. Nobody was taken off your list.";
         Selected = null;
         await LoadAsync();
     }
@@ -241,4 +246,22 @@ public sealed partial class GroupsViewModel(AppServices services, Func<Guid, Tas
     }
 
     private static string Plural(int n) => n == 1 ? "1 person" : $"{n} people";
+
+    /// <summary>Runs one change against the list, saying on screen — here, next to what
+    /// was pressed — when it could not be made. False means nothing was changed.</summary>
+    private async Task<bool> TryAsync(string what, Func<AppDbContext, Task> change)
+    {
+        try
+        {
+            await using var db = services.Db();
+            await change(db);
+            return true;
+        }
+        catch (Exception e)
+        {
+            Log.Failure(what, e);
+            Status = "That could not be saved, so nothing has changed. Try again; if it keeps happening, copy the log from Setup and send it to whoever helps you.";
+            return false;
+        }
+    }
 }

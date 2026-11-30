@@ -406,6 +406,72 @@ public sealed class DirectoryServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Clearing_a_typed_address_goes_back_to_what_the_file_said()
+    {
+        using var db = Open();
+        await SeedAsync(db, Person("Ashgrove", "Adelaide", "file@example.com", "555-0111"));
+        var service = new DirectoryService(db);
+        var id = (await service.RecipientsAsync()).Single().Id;
+        await service.UpdateDetailsAsync(id, "typed@example.com", null, null, Today);
+
+        Assert.Equal(1, await service.RemoveTypedAsync(id, ContactKind.Email));
+
+        // The typed one is gone, from the person and from Changes since import; the
+        // file's own address is what is used again, since an edit never removed it.
+        Assert.Equal("file@example.com", (await service.RecipientsAsync()).Single().Email);
+        Assert.Empty(await service.CorrectionsAsync());
+    }
+
+    [Fact]
+    public async Task Clearing_the_address_of_somebody_added_by_hand_leaves_them_without_one()
+    {
+        using var db = Open();
+        var service = new DirectoryService(db);
+        var id = await service.AddPersonAsync("Winslade", "Verity", "v@example.com", "(435) 555-0150", null, Today);
+
+        await service.RemoveTypedAsync(id, ContactKind.Email);
+
+        var verity = (await service.RecipientsAsync()).Single();
+        Assert.Null(verity.Email);
+        Assert.Equal("+14355550150", verity.Phone);
+    }
+
+    [Fact]
+    public async Task Somebody_added_by_hand_can_be_renamed_and_taken_off_and_put_back()
+    {
+        using var db = Open();
+        var service = new DirectoryService(db);
+        var id = await service.AddPersonAsync("Winslade", "Verity", null, null, null, Today);
+        Assert.True((await service.RecipientsAsync()).Single().AddedByHand);
+
+        await service.RenameAsync(id, " Winslade-Hart ", "Verity");
+        Assert.Equal("Winslade-Hart, Verity", (await service.RecipientsAsync()).Single().SortName);
+
+        await service.SetListedAsync(id, listed: false, Today);
+        var off = (await db.People.AsNoTracking().SingleAsync());
+        Assert.False(off.IsActive);
+        Assert.Equal(Today, off.DeactivatedOn);
+
+        await service.SetListedAsync(id, listed: true, Today);
+        Assert.True((await service.RecipientsAsync()).Single().IsActive);
+    }
+
+    /// <summary>An imported name is how the next import finds the same person. Renaming
+    /// one here would make the next file add them again as somebody new.</summary>
+    [Fact]
+    public async Task An_imported_person_keeps_the_name_and_the_listing_the_file_gives_them()
+    {
+        using var db = Open();
+        await SeedAsync(db, Person("Ashgrove", "Adelaide"));
+        var service = new DirectoryService(db);
+        var adelaide = (await service.RecipientsAsync()).Single();
+        Assert.False(adelaide.AddedByHand);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.RenameAsync(adelaide.Id, "Other", "Name"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => service.SetListedAsync(adelaide.Id, false, Today));
+    }
+
+    [Fact]
     public async Task A_person_needs_at_least_a_surname()
     {
         using var db = Open();

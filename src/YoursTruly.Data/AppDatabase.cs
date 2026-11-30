@@ -245,6 +245,21 @@ public static class AppDatabase
         OwnerOnly.Database(to);
     }
 
+    /// <summary>Puts a list back exactly as a backup of it was — every person, group and
+    /// message — for undoing an import. Copied through SQLite, page for page, so it is
+    /// the backup's contents and nothing of what was there before.</summary>
+    public static void RestoreFrom(string backup, string path)
+    {
+        using (var source = new SqliteConnection(ConnectionString(backup, readOnly: true)))
+        using (var target = new SqliteConnection(ConnectionString(path)))
+        {
+            source.Open();
+            target.Open();
+            source.BackupDatabase(target);
+        }
+        OwnerOnly.Database(path);
+    }
+
     private static void Prune(string folder, string name)
     {
         var stamped = Directory.EnumerateFiles(folder, $"{name}-????????-??????.db")

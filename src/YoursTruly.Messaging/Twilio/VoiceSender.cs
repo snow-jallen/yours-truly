@@ -59,7 +59,7 @@ public sealed class VoiceSender(ITwilioGateway gateway, TwilioSettings settings)
 
         var destination = string.IsNullOrWhiteSpace(address) ? settings.TestNumber : address.Trim();
         if (string.IsNullOrWhiteSpace(destination))
-            return CredentialCheck.Broken("Add your own mobile number on the Setup screen so Yours Truly has somewhere to call.");
+            return CredentialCheck.Broken("Type your own mobile number into \u2018Your mobile\u2019 at the top of the Setup screen, so the test call has somewhere to go.");
 
         var outcome = await SendAsync(
             destination,

@@ -87,6 +87,23 @@ public sealed class EmailSenderTests
         Assert.DoesNotContain("5.7.8", outcome.Error!, StringComparison.Ordinal);
     }
 
+    /// <summary>Somebody who types their Outlook address in will be refused whatever
+    /// password they try. Sending them off to make a Google app password is advice
+    /// that cannot work, so the screen says what the real problem is.</summary>
+    [Theory]
+    [InlineData("outlook.com")]
+    [InlineData("hotmail.co.uk")]
+    [InlineData("icloud.com")]
+    public async Task A_non_google_address_is_told_it_cannot_send_through_gmail(string domain)
+    {
+        var smtp = new FakeSmtp(new AuthenticationException("535: 5.7.8 Username and Password not accepted"));
+        var outcome = await Sender(smtp, Configured with { Address = "me" + "@" + domain }).SendAsync("verity@example.com", Message);
+
+        Assert.Equal(
+            $"Yours Truly can only send through Gmail at the moment, so {(domain[0] is 'o' or 'i' ? "an" : "a")} {domain} address won’t work here. Use a Gmail or Google Workspace address instead.",
+            outcome.Error);
+    }
+
     [Fact]
     public async Task A_rejected_certificate_says_so_without_quoting_the_connection()
     {

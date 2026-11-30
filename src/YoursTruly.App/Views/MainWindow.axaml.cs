@@ -16,6 +16,30 @@ public partial class MainWindow : Window, IFilePicker, IClipboardWriter, IDataba
     public MainWindow()
     {
         AvaloniaXamlLoader.Load(this);
+        FitToScreen();
+        ApplyScale();
+        Looks.ScaleChanged += ApplyScale;
+        Closed += (_, _) => Looks.ScaleChanged -= ApplyScale;
+    }
+
+    /// <summary>1400 × 900 is more than a small laptop has. The first window takes at
+    /// most nine-tenths of the screen it opens on, so it is never born hanging off the
+    /// bottom with its own buttons out of reach.</summary>
+    private void FitToScreen()
+    {
+        if (Screens?.Primary is not { } screen) return;
+        var area = screen.WorkingArea.Size.ToSize(screen.Scaling);
+        Width = Math.Max(MinWidth, Math.Min(Width, area.Width * 0.92));
+        Height = Math.Max(MinHeight, Math.Min(Height, area.Height * 0.92));
+    }
+
+    /// <summary>Draws everything at the text size chosen in Setup.</summary>
+    private void ApplyScale()
+    {
+        if (this.FindControl<LayoutTransformControl>("Scaler") is { } scaler)
+            scaler.LayoutTransform = Math.Abs(Looks.Scale - 1) < 0.001
+                ? null
+                : new Avalonia.Media.ScaleTransform(Looks.Scale, Looks.Scale);
     }
 
     public MainWindow(AppServices services, IUpdates? updates = null, SendSession? session = null) : this()
@@ -103,12 +127,14 @@ public partial class MainWindow : Window, IFilePicker, IClipboardWriter, IDataba
         return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
 
-    public async Task<string?> PickNewAsync()
+    public Task<string?> PickNewAsync() => PickNewAsync("new-list.db");
+
+    public async Task<string?> PickNewAsync(string suggestedName)
     {
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = "Where should the new list be kept?",
-            SuggestedFileName = "new-list.db",
+            SuggestedFileName = suggestedName,
             DefaultExtension = "db",
             FileTypeChoices = [AppDatabase],
             ShowOverwritePrompt = true,

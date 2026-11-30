@@ -21,7 +21,9 @@ public partial class App : Application
         else if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             var services = AppServices.Start();
-            Looks.Apply(new Messaging.Settings.SettingsStore(services.SettingsPath).Load().Appearance);
+            var looks = new Messaging.Settings.SettingsStore(services.SettingsPath).Load();
+            Looks.Apply(looks.Appearance);
+            Looks.Apply(looks.TextSize);
             var window = new MainWindow(services);
             desktop.MainWindow = window;
             KeepGoingAfterFailures(window);

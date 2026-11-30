@@ -4,7 +4,7 @@
         xmlns:views="using:YoursTruly.App.Views"
         x:Class="YoursTruly.App.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Title="{Binding WindowTitle}" Width="1400" Height="900" MinWidth="1100" MinHeight="620"
+        Title="{Binding WindowTitle}" Width="1400" Height="900" MinWidth="900" MinHeight="540"
         Icon="avares://YoursTruly.App/app-icon.png"
         Background="{DynamicResource Ground}">
 
@@ -45,6 +45,10 @@
     </DataTemplate>
   </Window.DataTemplates>
 
+  <!-- Everything inside is drawn at the text size chosen in Setup. Scaled as a whole
+       rather than font by font, so the fixed widths — the chips, the side panels, the
+       columns — grow with the words in them. See Looks.Scale. -->
+  <LayoutTransformControl Name="Scaler">
   <Grid ColumnDefinitions="216,*">
 
     <!-- Navigation rail -->
@@ -86,7 +90,7 @@
             <TextBlock Text="Opening another list waits until the send has finished." FontSize="11"
                        TextWrapping="Wrap" Foreground="{DynamicResource Ink2}"
                        IsVisible="{Binding !CanSwitchList}"/>
-            <TextBlock Text="{Binding ListStatus}" FontSize="10.5" TextWrapping="Wrap"
+            <TextBlock Text="{Binding ListStatus}" FontSize="11" TextWrapping="Wrap"
                        Foreground="{DynamicResource Crit}"
                        IsVisible="{Binding ListStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
           </StackPanel>
@@ -102,7 +106,7 @@
           <Button Content="{Binding UpdateButton}" Command="{Binding UpdateCommand}"
                   IsEnabled="{Binding !UpdateBusy}" FontSize="12"
                   HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
-          <TextBlock Text="{Binding UpdateCaption}" FontSize="10.5"
+          <TextBlock Text="{Binding UpdateCaption}" FontSize="11"
                      Foreground="{DynamicResource Ink3}"
                      HorizontalAlignment="Center" TextWrapping="Wrap"
                      IsVisible="{Binding UpdateCaption, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
@@ -162,7 +166,7 @@
 
     <!-- Closing in the middle of a send asks first, in the window. Over everything, so
          nothing else can be clicked until it has an answer. -->
-    <Border Grid.Column="0" Grid.ColumnSpan="2" Background="#99000000"
+    <Border Grid.Column="0" Grid.ColumnSpan="2" Background="{DynamicResource Scrim}"
             IsVisible="{Binding AskingToClose}">
       <Border Classes="card" MaxWidth="460" Padding="22,20" HorizontalAlignment="Center"
               VerticalAlignment="Center" Background="{DynamicResource Surface}">
@@ -181,4 +185,5 @@
       </Border>
     </Border>
   </Grid>
+  </LayoutTransformControl>
 </Window>

@@ -2,11 +2,12 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:YoursTruly.App.ViewModels"
              xmlns:core="using:YoursTruly.Core.Domain"
+             xmlns:views="using:YoursTruly.App.Views"
              x:Class="YoursTruly.App.Views.PeopleView"
              x:DataType="vm:PeopleViewModel">
 
   <Grid Margin="28,26,28,24" RowDefinitions="Auto,Auto,Auto,*,Auto">
-    <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="12">
     <StackPanel Grid.Column="0">
     <TextBlock Classes="h2" Text="People"/>
     <TextBlock Classes="lede" Margin="0,4,0,0"
@@ -14,17 +15,45 @@
     </StackPanel>
     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
       <Button Content="Import a file…" Command="{Binding ImportCommand}"
-              IsVisible="{Binding CanImport}"/>
-      <Button Classes="primary" Content="+ Add someone" Command="{Binding AddPersonCommand}"/>
+              IsVisible="{Binding CanImport}" IsEnabled="{Binding CanImportNow}"
+              ToolTip.Tip="{Binding ImportHint}" ToolTip.ShowOnDisabled="True"/>
+      <Button Name="AddButton" Classes="primary" Content="+ Add someone" Command="{Binding AddPersonCommand}"/>
     </StackPanel>
     </Grid>
 
-    <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="0,18,0,12" ColumnSpacing="9">
-      <TextBox Grid.Column="0" PlaceholderText="Search a name, email, phone or note"
-               Text="{Binding Search}"/>
-      <ComboBox Grid.Column="1" MinWidth="200"
-                ItemsSource="{Binding GroupOptions}" SelectedItem="{Binding Group}"/>
-    </Grid>
+    <StackPanel Grid.Row="1" Margin="0,18,0,12" Spacing="8">
+      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="9">
+        <TextBox Grid.Column="0" Name="SearchBox" PlaceholderText="Search a name, email, phone or note"
+                 AutomationProperties.Name="Search people" Text="{Binding Search}"/>
+        <ComboBox Grid.Column="1" MinWidth="180" AutomationProperties.Name="Show the people in a group"
+                  ItemsSource="{Binding GroupOptions}" SelectedItem="{Binding Group}"/>
+      </Grid>
+      <CheckBox Content="Show people no longer listed" IsChecked="{Binding ShowNotListed}" FontSize="12.5"/>
+      <!-- After an import: the way back, asked about first. -->
+      <Border Classes="notice info" IsVisible="{Binding CanUndoImport}">
+        <StackPanel Spacing="8">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <TextBlock Grid.Column="0" Classes="para" Text="{Binding UndoImportLine}" VerticalAlignment="Center"
+                       Foreground="{DynamicResource Ink}"/>
+            <Button Grid.Column="1" Content="Undo this import…" Padding="10,3" FontSize="12.5"
+                    Command="{Binding StartUndoImportCommand}" IsVisible="{Binding !ConfirmingUndoImport}"/>
+          </Grid>
+          <StackPanel Spacing="8" IsVisible="{Binding ConfirmingUndoImport}">
+            <TextBlock Classes="para" Foreground="{DynamicResource Ink}"
+                       Text="This puts the list back exactly as it was before this import, from the copy taken just before it. Anything changed since — a channel ticked, somebody edited — goes back too."/>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Classes="danger" Content="Yes, undo the import" Command="{Binding UndoImportCommand}"/>
+              <Button Content="No, keep it" Command="{Binding KeepImportCommand}"
+                      IsCancel="{Binding ConfirmingUndoImport}"
+                      views:FocusWhen.Open="{Binding ConfirmingUndoImport}"/>
+            </StackPanel>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+      <Border Classes="notice privacy" IsVisible="{Binding HasProblem}">
+        <TextBlock Classes="para alert" Text="{Binding Problem}" Foreground="{DynamicResource Ink}"/>
+      </Border>
+    </StackPanel>
 
     <!-- Choosing a way for everybody showing at once: after a first import nobody has
          one, and ticking one beside every name is not a reasonable thing to ask. -->
@@ -53,35 +82,67 @@
               Command="{Binding UndoChannelsCommand}" IsVisible="{Binding CanUndoChannels}"/>
     </WrapPanel>
 
-    <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="14">
-    <Border Grid.Column="0" Classes="card" Padding="0" ClipToBounds="True">
+    <Grid Grid.Row="3" Name="Body" ColumnDefinitions="*,Auto" ColumnSpacing="14">
+    <Border Grid.Column="0" Name="ListCard" Classes="card" Padding="0" ClipToBounds="True">
       <Grid RowDefinitions="Auto,*">
         <Border Grid.Row="0" Classes="header">
-          <Grid ColumnDefinitions="2*,2.2*,1.4*,0.5*,0.8*,Auto,Auto">
-            <Button Grid.Column="0" Classes="sortable" Content="NAME"
+          <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="2*" MinWidth="150"/>
+            <ColumnDefinition Width="2.2*"/>
+            <ColumnDefinition Width="1.4*"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+            <Button Grid.Column="0" Classes="sortable" Content="{Binding Headers.Name}"
+                    AutomationProperties.Name="{Binding Headers.NameSpoken}"
                     Command="{Binding SortByCommand}" CommandParameter="name"/>
-            <TextBlock Grid.Column="1" Classes="colhead" Text="EMAIL"/>
-            <TextBlock Grid.Column="2" Classes="colhead" Text="PHONE"/>
-            <Button Grid.Column="3" Classes="sortable" Content="AGE"
+            <TextBlock Grid.Column="1" Classes="colhead" Text="EMAIL" Margin="0,0,10,0"/>
+            <TextBlock Grid.Column="2" Classes="colhead" Text="PHONE" Margin="0,0,10,0"/>
+            <Button Grid.Column="3" Classes="sortable" Content="{Binding Headers.Age}" Width="52"
+                    IsVisible="{Binding HasAges}"
+                    AutomationProperties.Name="{Binding Headers.AgeSpoken}"
                     Command="{Binding SortByCommand}" CommandParameter="age"/>
-            <Button Grid.Column="4" Classes="sortable" Content="BIRTHDAY"
+            <Button Grid.Column="4" Classes="sortable" Content="{Binding Headers.Birthday}" Width="84"
+                    IsVisible="{Binding HasBirthdays}"
+                    AutomationProperties.Name="{Binding Headers.BirthdaySpoken}"
                     Command="{Binding SortByCommand}" CommandParameter="birthday"/>
-            <Button Grid.Column="5" Classes="sortable" Content="SEND BY" Width="168"
+            <Button Grid.Column="5" Classes="sortable" Content="{Binding Headers.Channel}" Width="196"
+                    AutomationProperties.Name="{Binding Headers.ChannelSpoken}"
                     Command="{Binding SortByCommand}" CommandParameter="channel"/>
-            <TextBlock Grid.Column="6" Classes="colhead" Text="" Width="54"/>
+            <TextBlock Grid.Column="6" Classes="colhead" Text="" Width="62"/>
           </Grid>
         </Border>
 
+        <!-- One Tab stop for the whole list, and the arrow keys inside it, so getting
+             past four hundred people to the next thing is one press rather than two
+             thousand. -->
         <ScrollViewer Grid.Row="1" Name="PeopleScroller"
                       VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-          <ItemsControl ItemsSource="{Binding Rows}">
+          <ItemsControl ItemsSource="{Binding Rows}" Name="PeopleList"
+                        KeyboardNavigation.TabNavigation="Once"
+                        XYFocus.NavigationModes="Keyboard">
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="vm:PersonRow">
                 <Border Classes="row" Background="Transparent" DoubleTapped="OnRowDoubleTapped">
-                  <Grid ColumnDefinitions="2*,2.2*,1.4*,0.5*,0.8*,Auto,Auto">
-                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="1">
+                  <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="2*" MinWidth="150"/>
+            <ColumnDefinition Width="2.2*"/>
+            <ColumnDefinition Width="1.4*"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="1" Margin="0,0,10,0">
                       <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
-                                 Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis"/>
+                                 Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis"
+                                 ToolTip.Tip="{Binding Name}"/>
+                      <TextBlock Text="No longer listed" FontSize="11.5" FontWeight="SemiBold"
+                                 IsVisible="{Binding NotListed}" Foreground="{DynamicResource Warn}"/>
                       <TextBlock Text="{Binding Note}" FontSize="11.5" FontStyle="Italic"
                                  IsVisible="{Binding HasNote}" TextTrimming="CharacterEllipsis"
                                  Foreground="{DynamicResource ChVoice}"/>
@@ -90,27 +151,38 @@
                       <TextBlock Text="{Binding GroupLine}" FontSize="11.5"
                                  IsVisible="{Binding HasGroups}" TextTrimming="CharacterEllipsis"
                                  ToolTip.Tip="{Binding GroupLine}"
+                                 AutomationProperties.HelpText="{Binding GroupLine}"
                                  Foreground="{DynamicResource Ink3}"/>
                     </StackPanel>
-                    <TextBlock Grid.Column="1" Text="{Binding Email}" Classes="mono"
+                    <TextBlock Grid.Column="1" Text="{Binding Email}" Classes="mono" Margin="0,0,10,0"
                                Foreground="{DynamicResource Ink2}" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding Email}" AutomationProperties.HelpText="{Binding Email}"
                                VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="2" Text="{Binding Phone}" Classes="mono"
-                               Foreground="{DynamicResource Ink2}" TextTrimming="CharacterEllipsis"
-                               VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="3" Text="{Binding Age}" Classes="mono"
+                    <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="0,0,10,0">
+                      <TextBlock Text="{Binding Phone}" Classes="mono"
+                                 Foreground="{DynamicResource Ink2}" TextTrimming="CharacterEllipsis"/>
+                      <TextBlock Text="{Binding PhoneNote}" FontSize="11" IsVisible="{Binding HasPhoneNote}"
+                                 Foreground="{DynamicResource Warn}" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                    <TextBlock Grid.Column="3" Text="{Binding Age}" Classes="mono" Width="52"
+                               IsVisible="{Binding $parent[ItemsControl].((vm:PeopleViewModel)DataContext).HasAges}"
                                Foreground="{DynamicResource Ink2}" VerticalAlignment="Center"/>
-                    <TextBlock Grid.Column="4" Text="{Binding Birthday}" Classes="mono"
+                    <TextBlock Grid.Column="4" Text="{Binding Birthday}" Classes="mono" Width="84"
+                               IsVisible="{Binding $parent[ItemsControl].((vm:PeopleViewModel)DataContext).HasBirthdays}"
                                Foreground="{DynamicResource Ink3}" VerticalAlignment="Center"/>
-                    <StackPanel Grid.Column="5" Orientation="Horizontal" Width="168">
-                      <Button Classes="chip first email" Classes.on="{Binding IsEmail}"
-                              Content="Email" Command="{Binding ChooseEmailCommand}"/>
-                      <Button Classes="chip text" Classes.on="{Binding IsText}"
-                              Content="Text" Command="{Binding ChooseTextCommand}"/>
-                      <Button Classes="chip last voice" Classes.on="{Binding IsVoice}"
-                              Content="Call" Command="{Binding ChooseVoiceCommand}"/>
+                    <StackPanel Grid.Column="5" Orientation="Horizontal" Width="196" VerticalAlignment="Center">
+                      <ToggleButton Classes="chip first email" IsChecked="{Binding IsEmail, Mode=OneWay}"
+                                    AutomationProperties.Name="{Binding EmailLabel}"
+                                    Content="Email" Command="{Binding ChooseEmailCommand}"/>
+                      <ToggleButton Classes="chip text" IsChecked="{Binding IsText, Mode=OneWay}"
+                                    AutomationProperties.Name="{Binding TextLabel}"
+                                    Content="Text" Command="{Binding ChooseTextCommand}"/>
+                      <ToggleButton Classes="chip last voice" IsChecked="{Binding IsVoice, Mode=OneWay}"
+                                    AutomationProperties.Name="{Binding CallLabel}"
+                                    Content="Call" Command="{Binding ChooseVoiceCommand}"/>
                     </StackPanel>
                     <Button Grid.Column="6" Content="Edit" Width="54" Padding="6,3" FontSize="12"
+                            AutomationProperties.Name="{Binding EditLabel}"
                             Margin="8,0,0,0" Command="{Binding EditCommand}"/>
                   </Grid>
                 </Border>
@@ -122,90 +194,137 @@
     </Border>
 
     <!-- Correcting one person. Appears beside the list rather than over it, so you can
-         still see who you are editing. -->
-    <Border Grid.Column="1" Classes="card" Width="310" Padding="16"
+         still see who you are editing. Save and Cancel sit below the scrolling part,
+         so they are never pushed out of sight or drawn under its scroll bar. -->
+    <Border Grid.Column="1" Name="Editor" Classes="card" Width="310" Padding="0"
             IsVisible="{Binding IsEditing}" VerticalAlignment="Stretch">
-      <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Spacing="12" DataContext="{Binding Editing}">
-          <StackPanel Spacing="2" IsVisible="{Binding !IsNew}">
-            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="15"
-                       Foreground="{DynamicResource Ink}" TextWrapping="Wrap"/>
-          </StackPanel>
+      <Grid RowDefinitions="Auto,*,Auto" DataContext="{Binding Editing}" x:DataType="vm:PersonEditor">
+        <TextBlock Grid.Row="0" Text="{Binding Heading}" FontWeight="SemiBold" FontSize="15" Margin="16,14,16,8"
+                   Foreground="{DynamicResource Ink}" TextWrapping="Wrap"/>
 
-          <StackPanel Spacing="12" IsVisible="{Binding IsNew}">
-            <TextBlock Text="Add someone" FontWeight="SemiBold" FontSize="15"
-                       Foreground="{DynamicResource Ink}"/>
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Spacing="12" Margin="16,0,18,12">
+            <StackPanel Spacing="12" IsVisible="{Binding CanRename}">
+              <StackPanel Spacing="6">
+                <TextBlock Classes="eyebrow" Text="SURNAME"/>
+                <TextBox Name="LastNameBox" Text="{Binding LastName}" PlaceholderText="Winslade"
+                         AutomationProperties.Name="Surname"/>
+              </StackPanel>
+              <StackPanel Spacing="6">
+                <TextBlock Classes="eyebrow" Text="GIVEN NAME"/>
+                <TextBox Text="{Binding FirstName}" PlaceholderText="Verity"
+                         AutomationProperties.Name="Given name"/>
+              </StackPanel>
+            </StackPanel>
+            <TextBlock Classes="para" FontSize="11.5" Foreground="{DynamicResource Ink3}"
+                       IsVisible="{Binding ShowsFixedName}"
+                       Text="Their name comes from your file, and it is how the next import recognises them — so it is changed there, not here."/>
+
             <StackPanel Spacing="6">
-              <TextBlock Classes="eyebrow" Text="SURNAME"/>
-              <TextBox Text="{Binding LastName}" PlaceholderText="Winslade"/>
+              <TextBlock Classes="eyebrow" Text="EMAIL"/>
+              <TextBox Name="EmailBox" Text="{Binding Email}" PlaceholderText="none on file"
+                       AutomationProperties.Name="Email"/>
+              <TextBlock Classes="para alert" FontSize="12" Text="{Binding EmailProblem}"
+                         IsVisible="{Binding HasEmailProblem}" Foreground="{DynamicResource Crit}"/>
             </StackPanel>
             <StackPanel Spacing="6">
-              <TextBlock Classes="eyebrow" Text="GIVEN NAME"/>
-              <TextBox Text="{Binding FirstName}" PlaceholderText="Verity"/>
+              <TextBlock Classes="eyebrow" Text="PHONE"/>
+              <TextBox Text="{Binding Phone}" PlaceholderText="(435) 555-0100"
+                       AutomationProperties.Name="Phone"/>
+              <TextBlock Classes="para" FontSize="11.5" Text="{Binding PhoneNote}"
+                         IsVisible="{Binding HasPhoneNote}" Foreground="{DynamicResource Warn}"/>
+              <TextBlock Classes="para alert" FontSize="12" Text="{Binding PhoneProblem}"
+                         IsVisible="{Binding HasPhoneProblem}" Foreground="{DynamicResource Crit}"/>
             </StackPanel>
-          </StackPanel>
+            <StackPanel Spacing="6">
+              <TextBlock Classes="eyebrow" Text="NOTE — JUST FOR YOU"/>
+              <TextBox Text="{Binding Notes}" AcceptsReturn="True" Height="54" TextWrapping="Wrap"
+                       AutomationProperties.Name="Note, just for you"
+                       PlaceholderText="Hard of hearing — call the landline."/>
+              <TextBlock Classes="para" FontSize="11.5" Foreground="{DynamicResource Ink3}"
+                         Text="Searching looks at notes too, so a word like “choir” or “#ride-needed” here becomes a way to gather people on the Send screen."/>
+            </StackPanel>
 
-          <StackPanel Spacing="6">
-            <TextBlock Classes="eyebrow" Text="EMAIL"/>
-            <TextBox Text="{Binding Email}" PlaceholderText="none on file"/>
-          </StackPanel>
-          <StackPanel Spacing="6">
-            <TextBlock Classes="eyebrow" Text="PHONE"/>
-            <TextBox Text="{Binding Phone}" PlaceholderText="(435) 555-0100"/>
-          </StackPanel>
-          <StackPanel Spacing="6">
-            <TextBlock Classes="eyebrow" Text="NOTE — JUST FOR YOU"/>
-            <TextBox Text="{Binding Notes}" AcceptsReturn="True" Height="54" TextWrapping="Wrap"
-                     PlaceholderText="Hard of hearing — call the landline."/>
-            <TextBlock TextWrapping="Wrap" FontSize="11.5" Foreground="{DynamicResource Ink3}"
-                       Text="Searching looks at notes too, so a word like “choir” or “#ride-needed” here becomes a way to gather people on the Send screen."/>
-          </StackPanel>
+            <StackPanel Spacing="6">
+              <TextBlock Classes="eyebrow" Text="GROUPS"/>
+              <ItemsControl ItemsSource="{Binding Groups}" IsVisible="{Binding HasGroups}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="vm:GroupTick">
+                    <CheckBox IsChecked="{Binding IsMember}" Content="{Binding Name}" FontSize="13"/>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBox Text="{Binding NewGroup}" MaxLength="60"
+                       AutomationProperties.Name="Start a new group with them in it"
+                       PlaceholderText="Or start a new group"/>
+            </StackPanel>
 
-          <StackPanel Spacing="6">
-            <TextBlock Classes="eyebrow" Text="GROUPS"/>
-            <ItemsControl ItemsSource="{Binding Groups}" IsVisible="{Binding HasGroups}">
-              <ItemsControl.ItemTemplate>
-                <DataTemplate x:DataType="vm:GroupTick">
-                  <CheckBox IsChecked="{Binding IsMember}" Content="{Binding Name}" FontSize="13"/>
-                </DataTemplate>
-              </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <TextBox Text="{Binding NewGroup}" MaxLength="60"
-                     PlaceholderText="Or start a new group"/>
-          </StackPanel>
+            <StackPanel Spacing="4" IsVisible="{Binding !IsNew}">
+              <TextBlock Classes="eyebrow" Text="MESSAGES SENT TO THEM"/>
+              <ItemsControl ItemsSource="{Binding Sent}" IsVisible="{Binding HasSent}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="x:String">
+                    <TextBlock Text="{Binding}" FontSize="12" Foreground="{DynamicResource Ink2}"/>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <TextBlock Text="Nothing yet." FontSize="12" Foreground="{DynamicResource Ink3}"
+                         IsVisible="{Binding NothingSent}"/>
+            </StackPanel>
 
-          <!-- The visibility belongs on the box, not on the words inside it. Put on the
-               words, the box still paints its background and its padding, and adding
-               somebody showed an empty purple bar above the note that did apply. -->
-          <Border Background="{DynamicResource AccentSoft}" CornerRadius="8" Padding="11,9"
-                  IsVisible="{Binding !IsNew}">
-            <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource AccentInk}"
-                       Text="Anything you change here is kept through the next import — Yours Truly records the correction rather than writing over what the file said — and is listed on “Changes since import”, so you can put it back into wherever your list comes from. The note stays here and goes nowhere."/>
-          </Border>
-          <Border Background="{DynamicResource AccentSoft}" CornerRadius="8" Padding="11,9"
-                  IsVisible="{Binding IsNew}">
-            <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource AccentInk}"
-                       Text="Somebody you add by hand is in no imported file, so no import will ever decide they have left. Their details are listed on “Changes since import” until a file carries them. If a later one does, Yours Truly recognises them by name and they become part of the list proper."/>
-          </Border>
+            <!-- The visibility belongs on the box, not on the words inside it. Put on the
+                 words, the box still paints its background and its padding, and adding
+                 somebody showed an empty purple bar above the note that did apply. -->
+            <Border Background="{DynamicResource AccentSoft}" CornerRadius="8" Padding="11,9"
+                    IsVisible="{Binding !IsNew}">
+              <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource AccentInk}"
+                         Text="Anything you change here is kept through the next import — Yours Truly records the correction rather than writing over what the file said — and is listed on “Changes since import”, so you can put it back into wherever your list comes from. The note stays here and goes nowhere."/>
+            </Border>
+            <Border Background="{DynamicResource AccentSoft}" CornerRadius="8" Padding="11,9"
+                    IsVisible="{Binding IsNew}">
+              <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="{DynamicResource AccentInk}"
+                         Text="Somebody you add by hand is in no imported file, so no import will ever decide they have left. Their details are listed on “Changes since import” until a file carries them. If a later one does, Yours Truly recognises them by name and they become part of the list proper."/>
+            </Border>
 
-          <StackPanel Orientation="Horizontal" Spacing="8">
-            <Button Classes="primary" Content="Save" Command="{Binding SaveCommand}"
-                    IsEnabled="{Binding !Busy}"/>
-            <Button Content="Cancel" Command="{Binding CancelCommand}"/>
+            <StackPanel Spacing="6" IsVisible="{Binding CanTakeOff}">
+              <Button Classes="danger" Content="Take off this list" HorizontalAlignment="Left"
+                      Command="{Binding TakeOffCommand}" IsEnabled="{Binding !Busy}"/>
+              <TextBlock Classes="para" FontSize="11.5" Foreground="{DynamicResource Ink3}"
+                         Text="Nothing is deleted. They stop getting messages, and “Show people no longer listed” finds them again."/>
+            </StackPanel>
+            <StackPanel Spacing="6" IsVisible="{Binding CanPutBack}">
+              <Button Content="Put them back on the list" HorizontalAlignment="Left"
+                      Command="{Binding PutBackCommand}" IsEnabled="{Binding !Busy}"/>
+            </StackPanel>
+            <TextBlock Classes="para" FontSize="11.5" Foreground="{DynamicResource Ink3}"
+                       IsVisible="{Binding ImportedAndNotListed}"
+                       Text="Your last import did not have them. They come back by themselves when a file lists them again."/>
           </StackPanel>
-          <TextBlock Text="{Binding Status}" FontSize="12" TextWrapping="Wrap"
-                     Foreground="{DynamicResource Crit}"/>
-        </StackPanel>
-      </ScrollViewer>
+        </ScrollViewer>
+
+        <Border Grid.Row="2" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="16,12">
+          <StackPanel Spacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Classes="primary" Content="Save" Command="{Binding SaveCommand}"
+                      IsDefault="True" IsEnabled="{Binding !Busy}"/>
+              <Button Content="Cancel" Command="{Binding CancelCommand}" IsCancel="True"/>
+            </StackPanel>
+            <TextBlock Classes="para alert" Text="{Binding Status}" FontSize="12"
+                       IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                       Foreground="{DynamicResource Crit}"/>
+          </StackPanel>
+        </Border>
+      </Grid>
     </Border>
     </Grid>
 
-    <StackPanel Grid.Row="4" Margin="0,9,0,0">
+    <StackPanel Grid.Row="4" Margin="0,9,0,0" Spacing="3">
       <TextBlock Text="{Binding Summary}" FontSize="12" Foreground="{DynamicResource Ink3}"/>
-      <TextBlock Text="{Binding EditStatus}" FontSize="12" Margin="0,3,0,0" TextWrapping="Wrap"
-                 Foreground="{DynamicResource Good}"/>
-      <TextBlock Margin="0,3,0,0" FontSize="12" Foreground="{DynamicResource Ink3}" TextWrapping="Wrap"
-                 Text="Double-click anyone to correct their details. Tick as many channels as you like — each one ticked is a message that will go out. People who have fallen out of the imported list are hidden here."/>
+      <TextBlock Classes="para status" Text="{Binding EditStatus}" FontSize="12"
+                 Foreground="{DynamicResource Good}"
+                 IsVisible="{Binding EditStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+      <TextBlock FontSize="12" Foreground="{DynamicResource Ink3}" TextWrapping="Wrap"
+                 Text="{Binding HiddenNote, StringFormat='Double-click anyone to correct their details. {0}'}"/>
     </StackPanel>
   </Grid>
 </UserControl>

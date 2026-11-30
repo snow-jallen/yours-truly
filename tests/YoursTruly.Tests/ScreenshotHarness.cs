@@ -169,16 +169,24 @@ public sealed class ScreenshotHarness(ITestOutputHelper output) : IDisposable
         model.Current = refusing;
         Shoot(window, "1b-import-unreadable");
 
-        // What somebody sees on a fresh install, before there is any list at all.
-        var nothing = new NoListViewModel(
-            import: () => Task.CompletedTask, openExisting: () => Task.CompletedTask,
-            startEmpty: () => Task.CompletedTask, openSaved: _ => Task.CompletedTask)
+        // What somebody sees on a fresh install, before there is any list at all. A
+        // window of its own, built from services with no list open, so the rail says
+        // what it really says then — this used to be the no-list screen pasted into a
+        // window that had one, which is a picture of a state that cannot happen.
+        var freshFolder = Path.Combine(_folder, "fresh");
+        Directory.CreateDirectory(freshFolder);
+        var freshSettings = new SettingsStore(Path.Combine(freshFolder, "settings.json"));
+        freshSettings.Save(new AppSettings
         {
-            Known = [new YoursTruly.Messaging.Settings.SavedList(
-                "Soccer team", "/Users/you/Documents/soccer-team.db")],
-        };
-        model.Current = nothing;
-        Shoot(window, "0-no-list");
+            Lists = [new SavedList("Soccer team", Path.Combine(freshFolder, "soccer-team.db"))],
+        });
+        var fresh = AppServices.Start(settingsPath: freshSettings.Path);
+        Assert.False(fresh.HasList);
+        var empty = new YoursTruly.App.Views.MainWindow(fresh) { Width = 1400, Height = 900 };
+        empty.Show();
+        await empty.FirstScreen;
+        Shoot(empty, "0-no-list");
+        empty.Close();
 
         var shots = Directory.GetFiles(_folder, "*.png");
         output.WriteLine($"FOLDER {_folder} — {shots.Length} images");

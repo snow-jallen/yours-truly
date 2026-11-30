@@ -59,6 +59,7 @@ public sealed class DirectoryService(AppDbContext db)
         {
             Notes = p.Notes,
             PhoneAreaCodeAssumed = phone is not null && phonePoint!.AreaCodeAssumed,
+            AddedByHand = p.Source == PersonSource.Local,
         };
     }
 
@@ -240,6 +241,77 @@ public sealed class DirectoryService(AppDbContext db)
         return added;
     }
 
+    /// <summary>Takes away every address or number of one kind that was typed in here,
+    /// for somebody who has emptied the box. What a file said is never touched — an
+    /// import owns that — so for an imported person this goes back to the file's value,
+    /// and for somebody added by hand it leaves them without one. Returns how many went.</summary>
+    public async Task<int> RemoveTypedAsync(
+        Guid personId, ContactKind kind, CancellationToken cancellation = default)
+    {
+        var person = await db.People.Include(p => p.ContactPoints)
+            .FirstAsync(p => p.Id == personId, cancellation);
+
+        var typed = person.ContactPoints.Where(c => c.Kind == kind && c.Source == ContactSource.Local).ToList();
+        if (typed.Count == 0) return 0;
+        foreach (var point in typed)
+        {
+            person.ContactPoints.Remove(point);
+            db.ContactPoints.Remove(point);
+        }
+
+        // The file's own value is the one in use again, as it was before anything was typed.
+        var imported = kind == ContactKind.Email ? person.ImportedEmail : person.ImportedPhone;
+        var fromFile = person.ContactPoints.FirstOrDefault(c =>
+            c.Kind == kind && c.Source == ContactSource.Imported
+            && string.Equals(c.Value, imported, StringComparison.OrdinalIgnoreCase));
+        if (fromFile is not null) fromFile.IsPreferred = true;
+
+        person.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellation);
+        return typed.Count;
+    }
+
+    /// <summary>Corrects the name of somebody added by hand. Only them: an imported name
+    /// is how the next import recognises the same person, and changing it here would
+    /// make the next file add them again as somebody new.</summary>
+    public async Task RenameAsync(
+        Guid personId, string lastName, string firstName, CancellationToken cancellation = default)
+    {
+        var person = await HandAddedAsync(personId, cancellation);
+        var last = (lastName ?? "").Trim();
+        var first = (firstName ?? "").Trim();
+        if (last.Length == 0) throw new ArgumentException("A person needs a surname.", nameof(lastName));
+
+        person.LastName = last;
+        person.FirstName = first;
+        person.DisplayName = first.Length > 0 ? $"{last}, {first}" : last;
+        person.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellation);
+    }
+
+    /// <summary>Takes somebody added by hand off the list, or puts them back. Nobody is
+    /// deleted: this is the same "no longer listed" an import uses, and putting them
+    /// back restores the same row with everything they had. Imported people come and
+    /// go with the file, so they cannot be taken off here.</summary>
+    public async Task SetListedAsync(
+        Guid personId, bool listed, DateOnly today, CancellationToken cancellation = default)
+    {
+        var person = await HandAddedAsync(personId, cancellation);
+        person.IsActive = listed;
+        person.DeactivatedOn = listed ? null : today;
+        person.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellation);
+    }
+
+    private async Task<Person> HandAddedAsync(Guid personId, CancellationToken cancellation)
+    {
+        var person = await db.People.FirstAsync(p => p.Id == personId, cancellation);
+        if (person.Source != PersonSource.Local)
+            throw new InvalidOperationException(
+                "This person came from an imported file, so their name and whether they are listed follow the file.");
+        return person;
+    }
+
     /// <summary>Returns 1 when this was a detail the app did not already hold.</summary>
     private static int Record(
         Person person, ContactKind kind, string? value, string? normalized,
@@ -305,6 +377,14 @@ public sealed class DirectoryService(AppDbContext db)
     {
         var contact = await db.ContactPoints.FirstAsync(c => c.Id == contactPointId, cancellation);
         contact.CopiedBackOn = on;
+        await db.SaveChangesAsync(cancellation);
+    }
+
+    /// <summary>Takes a tick-off back, for somebody who pressed it by mistake.</summary>
+    public async Task UnmarkCopiedBackAsync(Guid contactPointId, CancellationToken cancellation = default)
+    {
+        var contact = await db.ContactPoints.FirstAsync(c => c.Id == contactPointId, cancellation);
+        contact.CopiedBackOn = null;
         await db.SaveChangesAsync(cancellation);
     }
 
