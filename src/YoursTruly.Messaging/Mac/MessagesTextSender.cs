@@ -90,9 +90,11 @@ public sealed class MessagesTextSender(IAppleScriptRunner runner) : IMessageSend
         }
         catch (TimeoutException)
         {
-            return SendOutcome.Stopped(
+            // Messages had the request when it stopped answering, so the text may have
+            // gone: not a failure, which "Try again" would send a second time.
+            return SendOutcome.Unknown(
                 $"Messages didn't answer within a minute, so the text to {address.Trim()} may or may not have gone. Look in Messages before sending to this person again, and quit and reopen Messages if it seems stuck.")
-                with { Reason = MessagesReasons.NoAnswer };
+                with { Reason = MessagesReasons.NoAnswer, StopsRoute = true };
         }
         catch (Exception failure)
         {
