@@ -110,6 +110,16 @@ public enum Appearance
     Dark = 2,
 }
 
+/// <summary>How big everything on screen is drawn. For anybody who finds the ordinary
+/// size hard to read — a lot of the people this is for.</summary>
+[JsonConverter(typeof(TolerantEnumConverter<TextSize>))]
+public enum TextSize
+{
+    Normal = 0,
+    Larger = 1,
+    Largest = 2,
+}
+
 /// <summary>The SMS Gateway app running on the user's Android phone, in local-server
 /// mode — the phone answers on the home network and nothing leaves it for anyone
 /// else's server, which matters when the payload is 427 people's phone numbers.</summary>
@@ -245,6 +255,8 @@ public sealed record AppSettings
 
     public Appearance Appearance { get; init; } = Appearance.System;
 
+    public TextSize TextSize { get; init; } = TextSize.Normal;
+
     /// <summary>Written out because a record compares a list by reference, and one read
     /// back off disk is never the same object as the one that was written. Without
     /// this, Setup would report unsaved changes the moment it opened, every time.</summary>
@@ -262,11 +274,12 @@ public sealed record AppSettings
         && RelayHost == other.RelayHost
         && Twilio == other.Twilio
         && DefaultAreaCode == other.DefaultAreaCode
-        && Appearance == other.Appearance;
+        && Appearance == other.Appearance
+        && TextSize == other.TextSize;
 
     public override int GetHashCode() => HashCode.Combine(
         DatabasePath, Lists.Count, TextVia, Signature, Email, AndroidGateway, BlueBubbles,
-        HashCode.Combine(Twilio, DefaultAreaCode, MacRelay, RelayHost, Appearance, Version));
+        HashCode.Combine(Twilio, DefaultAreaCode, MacRelay, RelayHost, Appearance, TextSize, Version));
 
     /// <summary>Never the password: a record prints every property, and a settings
     /// object that ends up in a log or an error message must not take it along.</summary>

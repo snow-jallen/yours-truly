@@ -200,6 +200,10 @@ public interface IDatabasePicker
 {
     Task<string?> PickExistingAsync();
     Task<string?> PickNewAsync();
+
+    /// <summary>The same, offering a name to start from — the imported file's, say, so
+    /// "spring-roster.pdf" becomes "spring-roster.db" rather than "new-list.db".</summary>
+    Task<string?> PickNewAsync(string suggestedName) => PickNewAsync();
 }
 
 /// <summary>Same again for the clipboard, which lives on the window.</summary>

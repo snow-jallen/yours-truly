@@ -4,7 +4,7 @@
         xmlns:views="using:YoursTruly.App.Views"
         x:Class="YoursTruly.App.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
-        Title="{Binding WindowTitle}" Width="1400" Height="900" MinWidth="1100" MinHeight="620"
+        Title="{Binding WindowTitle}" Width="1400" Height="900" MinWidth="900" MinHeight="540"
         Icon="avares://YoursTruly.App/app-icon.png"
         Background="{DynamicResource Ground}">
 
@@ -45,6 +45,10 @@
     </DataTemplate>
   </Window.DataTemplates>
 
+  <!-- Everything inside is drawn at the text size chosen in Setup. Scaled as a whole
+       rather than font by font, so the fixed widths — the chips, the side panels, the
+       columns — grow with the words in them. See Looks.Scale. -->
+  <LayoutTransformControl Name="Scaler">
   <Grid ColumnDefinitions="216,*">
 
     <!-- Navigation rail -->
@@ -60,7 +64,7 @@
           <StackPanel VerticalAlignment="Center">
             <TextBlock Text="yours truly" FontSize="16" FontWeight="SemiBold"
                        Foreground="{DynamicResource Ink}"/>
-            <TextBlock Text="{Binding SenderLabel}" FontSize="9" LetterSpacing="0.6"
+            <TextBlock Text="{Binding SenderLabel}" FontSize="11" LetterSpacing="0.4"
                        FontWeight="SemiBold" Foreground="{DynamicResource Ink3}"
                        TextWrapping="Wrap" MaxWidth="150"/>
           </StackPanel>
@@ -77,7 +81,7 @@
             <ComboBox Name="ListSwitcher" HorizontalAlignment="Stretch"
                       ItemsSource="{Binding Lists}" SelectedItem="{Binding OpenList}"
                       PlaceholderText="No list open"/>
-            <TextBlock Text="{Binding ListStatus}" FontSize="10.5" TextWrapping="Wrap"
+            <TextBlock Text="{Binding ListStatus}" FontSize="11" TextWrapping="Wrap"
                        Foreground="{DynamicResource Crit}"
                        IsVisible="{Binding ListStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
           </StackPanel>
@@ -93,7 +97,7 @@
           <Button Content="{Binding UpdateButton}" Command="{Binding UpdateCommand}"
                   IsEnabled="{Binding !UpdateBusy}" FontSize="12"
                   HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"/>
-          <TextBlock Text="{Binding UpdateCaption}" FontSize="10.5"
+          <TextBlock Text="{Binding UpdateCaption}" FontSize="11"
                      Foreground="{DynamicResource Ink3}"
                      HorizontalAlignment="Center" TextWrapping="Wrap"
                      IsVisible="{Binding UpdateCaption, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
@@ -116,4 +120,5 @@
 
     <ContentControl Grid.Column="1" Content="{Binding Current}"/>
   </Grid>
+  </LayoutTransformControl>
 </Window>

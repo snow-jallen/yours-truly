@@ -1,6 +1,9 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
 
+  <!-- Nothing on any screen is smaller than 11. AppearanceTests reads every view and
+       this file and fails on anything below it: these are often older eyes. -->
+
   <!-- Headings -->
   <Style Selector="TextBlock.h2">
     <Setter Property="FontSize" Value="19"/>
@@ -16,6 +19,14 @@
          middle of the screen rather than under the heading it belongs to. -->
     <Setter Property="HorizontalAlignment" Value="Left"/>
   </Style>
+  <!-- A paragraph of explanation. The same trap as the lede: a MaxWidth with no
+       alignment centres the text, so every paragraph says Left here once. -->
+  <Style Selector="TextBlock.para">
+    <Setter Property="FontSize" Value="12.5"/>
+    <Setter Property="TextWrapping" Value="Wrap"/>
+    <Setter Property="MaxWidth" Value="760"/>
+    <Setter Property="HorizontalAlignment" Value="Left"/>
+  </Style>
   <Style Selector="TextBlock.eyebrow">
     <Setter Property="FontSize" Value="11"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
@@ -25,9 +36,36 @@
   <Style Selector="TextBlock.muted">
     <Setter Property="Foreground" Value="{DynamicResource Ink3}"/>
   </Style>
-  <Style Selector="TextBlock.mono">
+  <!-- :is() rather than plain TextBlock, so a SelectableTextBlock is covered too: the
+       relay key is shown in one, and a key read out character by character wants
+       characters that cannot be mistaken for each other. -->
+  <Style Selector=":is(TextBlock).mono">
     <Setter Property="FontFamily" Value="Menlo,Consolas,monospace"/>
     <Setter Property="FontSize" Value="12.5"/>
+  </Style>
+  <Style Selector="TextBox.mono">
+    <Setter Property="FontFamily" Value="Menlo,Consolas,monospace"/>
+    <Setter Property="FontSize" Value="12.5"/>
+  </Style>
+
+  <!-- A status line that changes after something is pressed. Polite, so a screen
+       reader says it when it has finished what it was saying; see LiveSetting. -->
+  <Style Selector="TextBlock.status">
+    <Setter Property="AutomationProperties.LiveSetting" Value="Polite"/>
+  </Style>
+  <Style Selector="TextBlock.alert">
+    <Setter Property="AutomationProperties.LiveSetting" Value="Assertive"/>
+  </Style>
+
+  <!-- A small rounded label: "It works", "Saved", "Not saved yet". -->
+  <Style Selector="Border.pill">
+    <Setter Property="CornerRadius" Value="20"/>
+    <Setter Property="Padding" Value="10,4"/>
+    <Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+  <Style Selector="Border.pill > TextBlock">
+    <Setter Property="FontSize" Value="12"/>
+    <Setter Property="FontWeight" Value="SemiBold"/>
   </Style>
 
   <!-- Buttons -->
@@ -44,6 +82,12 @@
   <Style Selector="Button:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource Surface2}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource Ink3}"/>
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+  </Style>
+  <Style Selector="Button:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource Surface3}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource Ink3}"/>
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
   </Style>
   <Style Selector="Button.primary">
     <Setter Property="Background" Value="{DynamicResource Accent}"/>
@@ -51,18 +95,33 @@
     <Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
   </Style>
-  <Style Selector="Button.primary:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.primary:pointerover /template/ ContentPresenter, Button.primary:pressed /template/ ContentPresenter">
     <Setter Property="Background" Value="{DynamicResource AccentInk}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource AccentInk}"/>
-    <Setter Property="TextElement.Foreground" Value="{DynamicResource OnAccent}"/>
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
   </Style>
   <Style Selector="Button.quiet">
     <Setter Property="Background" Value="Transparent"/>
     <Setter Property="BorderBrush" Value="Transparent"/>
     <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
   </Style>
+  <!-- For the one button on a screen that cannot be taken back: Delete, Remove. -->
+  <Style Selector="Button.danger">
+    <Setter Property="Foreground" Value="{DynamicResource Crit}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource Crit}"/>
+  </Style>
+  <Style Selector="Button.danger:pointerover /template/ ContentPresenter, Button.danger:pressed /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource CritSoft}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource Crit}"/>
+    <Setter Property="Foreground" Value="{DynamicResource Crit}"/>
+  </Style>
 
-  <!-- Navigation rail -->
+  <Style Selector="HyperlinkButton">
+    <Setter Property="Foreground" Value="{DynamicResource AccentInk}"/>
+  </Style>
+
+  <!-- Navigation rail. The chosen one has a bar down its leading edge: a white row on
+       a cream rail is 1.2 to 1, which is a difference only some people can see. -->
   <Style Selector="RadioButton.nav">
     <Setter Property="Foreground" Value="{DynamicResource Ink2}"/>
     <Setter Property="FontSize" Value="13.5"/>
@@ -71,12 +130,16 @@
     <Setter Property="HorizontalAlignment" Value="Stretch"/>
     <Setter Property="Template">
       <ControlTemplate>
-        <Border Name="bg" Background="Transparent" CornerRadius="7" Padding="{TemplateBinding Padding}">
-          <ContentPresenter Content="{TemplateBinding Content}"
-                            VerticalAlignment="Center"
-                            TextElement.Foreground="{TemplateBinding Foreground}"
-                            TextElement.FontWeight="{TemplateBinding FontWeight}"/>
-        </Border>
+        <Panel>
+          <Border Name="bg" Background="Transparent" CornerRadius="7" Padding="{TemplateBinding Padding}">
+            <ContentPresenter Content="{TemplateBinding Content}"
+                              VerticalAlignment="Center"
+                              TextElement.Foreground="{TemplateBinding Foreground}"
+                              TextElement.FontWeight="{TemplateBinding FontWeight}"/>
+          </Border>
+          <Border Name="bar" Width="3" CornerRadius="2" Margin="0,6" HorizontalAlignment="Left"
+                  Background="{DynamicResource Accent}" IsVisible="False"/>
+        </Panel>
       </ControlTemplate>
     </Setter>
   </Style>
@@ -85,6 +148,9 @@
   </Style>
   <Style Selector="RadioButton.nav:checked /template/ Border#bg">
     <Setter Property="Background" Value="{DynamicResource Surface}"/>
+  </Style>
+  <Style Selector="RadioButton.nav:checked /template/ Border#bar">
+    <Setter Property="IsVisible" Value="True"/>
   </Style>
   <Style Selector="RadioButton.nav:checked">
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
@@ -121,41 +187,79 @@
     <Setter Property="BorderBrush" Value="{DynamicResource Warn}"/>
     <Setter Property="Background" Value="{DynamicResource WarnSoft}"/>
   </Style>
+  <Style Selector="Border.notice.info">
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+    <Setter Property="Background" Value="{DynamicResource AccentSoft}"/>
+  </Style>
 
   <!-- Data grid-ish list -->
   <Style Selector="TextBlock.colhead">
-    <Setter Property="FontSize" Value="10.5"/>
+    <Setter Property="FontSize" Value="11"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="LetterSpacing" Value="0.8"/>
     <Setter Property="Foreground" Value="{DynamicResource Ink3}"/>
+    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
   </Style>
 
-  <!-- The three-way channel choice on each person's row -->
-  <Style Selector="Button.chip">
-    <Setter Property="Padding" Value="9,3"/>
+  <!-- The three-way channel choice on each person's row. A toggle, so a screen reader
+       says "on" or "off" rather than only "button" — and a tick when it is on, so the
+       choice does not depend on telling a filled chip from an empty one by colour. The
+       tick's room is always kept, so turning one on does not shove its neighbours. -->
+  <Style Selector="ToggleButton.chip">
+    <Setter Property="Padding" Value="8,3,9,3"/>
     <Setter Property="FontSize" Value="12"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="CornerRadius" Value="0"/>
+    <Setter Property="BorderThickness" Value="1"/>
     <Setter Property="Background" Value="{DynamicResource Surface}"/>
     <Setter Property="Foreground" Value="{DynamicResource Ink3}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FieldLine}"/>
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Name="chipBg" Background="{TemplateBinding Background}"
+                BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}"
+                CornerRadius="{TemplateBinding CornerRadius}"
+                Padding="{TemplateBinding Padding}">
+          <StackPanel Orientation="Horizontal" Spacing="3">
+            <TextBlock Name="tick" Text="&#x2713;" Opacity="0" VerticalAlignment="Center"
+                       Foreground="{TemplateBinding Foreground}" FontSize="{TemplateBinding FontSize}"
+                       FontWeight="Bold"/>
+            <ContentPresenter Content="{TemplateBinding Content}" VerticalAlignment="Center"
+                              TextElement.Foreground="{TemplateBinding Foreground}"/>
+          </StackPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
   </Style>
-  <Style Selector="Button.chip.first"><Setter Property="CornerRadius" Value="7,0,0,7"/></Style>
-  <Style Selector="Button.chip.last"><Setter Property="CornerRadius" Value="0,7,7,0"/></Style>
-  <Style Selector="Button.chip.on.email">
+  <Style Selector="ToggleButton.chip.first"><Setter Property="CornerRadius" Value="7,0,0,7"/></Style>
+  <Style Selector="ToggleButton.chip.last"><Setter Property="CornerRadius" Value="0,7,7,0"/></Style>
+  <Style Selector="ToggleButton.chip:checked /template/ TextBlock#tick">
+    <Setter Property="Opacity" Value="1"/>
+  </Style>
+  <Style Selector="ToggleButton.chip:pointerover">
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+    <Setter Property="Background" Value="{DynamicResource Surface2}"/>
+  </Style>
+  <Style Selector="ToggleButton.chip:checked.email">
     <Setter Property="Background" Value="{DynamicResource ChEmail}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource ChEmail}"/>
     <Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
   </Style>
-  <Style Selector="Button.chip.on.text">
+  <Style Selector="ToggleButton.chip:checked.text">
     <Setter Property="Background" Value="{DynamicResource ChText}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource ChText}"/>
-    <Setter Property="Foreground" Value="#FFFFFF"/>
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
   </Style>
-  <Style Selector="Button.chip.on.voice">
+  <Style Selector="ToggleButton.chip:checked.voice">
     <Setter Property="Background" Value="{DynamicResource ChVoice}"/>
     <Setter Property="BorderBrush" Value="{DynamicResource ChVoice}"/>
-    <Setter Property="Foreground" Value="#FFFFFF"/>
+    <Setter Property="Foreground" Value="{DynamicResource OnAccent}"/>
+  </Style>
+  <!-- Hovering a chip that is on keeps it on-looking: it used to go white, which is
+       exactly what "off" looks like, at the moment the pointer is over it. -->
+  <Style Selector="ToggleButton.chip:checked:pointerover /template/ Border#chipBg">
+    <Setter Property="BorderBrush" Value="{DynamicResource Ink}"/>
   </Style>
 
   <Style Selector="Border.row">
@@ -173,17 +277,21 @@
     <Setter Property="Background" Value="Transparent"/>
     <Setter Property="BorderThickness" Value="0"/>
     <Setter Property="Padding" Value="0"/>
-    <Setter Property="FontSize" Value="10.5"/>
+    <Setter Property="FontSize" Value="11"/>
     <Setter Property="FontWeight" Value="SemiBold"/>
     <Setter Property="Foreground" Value="{DynamicResource Ink3}"/>
     <Setter Property="HorizontalAlignment" Value="Left"/>
   </Style>
+  <Style Selector="Button.sortable TextBlock">
+    <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+  </Style>
   <Style Selector="Button.sortable:pointerover /template/ ContentPresenter">
     <Setter Property="Background" Value="Transparent"/>
-    <Setter Property="TextElement.Foreground" Value="{DynamicResource Ink}"/>
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
   </Style>
 
-  <!-- A message in the history list -->
+  <!-- A message in the history list, or a group in the list of groups. The chosen one
+       has a bar down its leading edge as well as a tint: the tint alone is 1.2 to 1. -->
   <Style Selector="Button.sentrow">
     <Setter Property="Background" Value="Transparent"/>
     <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
@@ -191,17 +299,39 @@
     <Setter Property="CornerRadius" Value="0"/>
     <Setter Property="Padding" Value="14,11"/>
     <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Panel>
+          <Border Name="rowBg" Background="{TemplateBinding Background}"
+                  BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  Padding="{TemplateBinding Padding}">
+            <ContentPresenter Content="{TemplateBinding Content}"
+                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}"/>
+          </Border>
+          <Border Name="bar" Width="3" HorizontalAlignment="Left"
+                  Background="{DynamicResource Accent}" IsVisible="False"/>
+        </Panel>
+      </ControlTemplate>
+    </Setter>
   </Style>
-  <Style Selector="Button.sentrow:pointerover /template/ ContentPresenter">
+  <Style Selector="Button.sentrow:pointerover /template/ Border#rowBg">
     <Setter Property="Background" Value="{DynamicResource Surface2}"/>
   </Style>
-  <Style Selector="Button.sentrow.on /template/ ContentPresenter">
+  <Style Selector="Button.sentrow.on /template/ Border#rowBg">
     <Setter Property="Background" Value="{DynamicResource AccentSoft}"/>
   </Style>
+  <Style Selector="Button.sentrow.on /template/ Border#bar">
+    <Setter Property="IsVisible" Value="True"/>
+  </Style>
 
+  <!-- The edges of anything you type into or choose from are FieldLine, which is dark
+       enough to find (3 to 1 against the card); Line, which the cards use, is not. -->
   <Style Selector="ComboBox">
     <Setter Property="Background" Value="{DynamicResource Surface}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FieldLine}"/>
     <Setter Property="CornerRadius" Value="7"/>
     <Setter Property="MinHeight" Value="34"/>
   </Style>
@@ -216,7 +346,7 @@
   <Style Selector="DropDownButton.picker">
     <Setter Property="Background" Value="{DynamicResource Surface}"/>
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FieldLine}"/>
     <Setter Property="BorderThickness" Value="1"/>
     <Setter Property="CornerRadius" Value="7"/>
     <Setter Property="MinHeight" Value="34"/>
@@ -227,8 +357,21 @@
   <Style Selector="TextBox">
     <Setter Property="Background" Value="{DynamicResource Surface}"/>
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
-    <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource FieldLine}"/>
     <Setter Property="CornerRadius" Value="7"/>
     <Setter Property="Padding" Value="10,8"/>
+  </Style>
+  <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource Surface}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource Ink2}"/>
+  </Style>
+  <!-- Fluent's own focused background is near-white in the dark theme, which put
+       light words on a light box the moment you clicked into it. -->
+  <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+    <Setter Property="Background" Value="{DynamicResource Surface}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+  </Style>
+  <Style Selector="TextBox:focus">
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
   </Style>
 </Styles>
