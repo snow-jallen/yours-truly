@@ -76,6 +76,11 @@ public static class RelayReasons
     /// seen already — a copy of an earlier request played back.</summary>
     public const string Replay = "replay";
 
+    /// <summary>Signed properly, but before the relay last started. The one-time numbers
+    /// it had seen were forgotten when it stopped, so it cannot tell such a request from
+    /// a copy played back, and sends nothing.</summary>
+    public const string BeforeStart = "before-start";
+
     /// <summary>Too many requests at once, or one waited too long behind the others.</summary>
     public const string Busy = "busy";
 

@@ -295,6 +295,8 @@ public sealed class RelayTextSender(HttpClient http, MacRelaySettings settings, 
                 "Your Mac and this computer are running different versions of Yours Truly. Update Yours Truly on both, then try again."),
             RelayReasons.Clock => SendOutcome.Stopped(
                 "This computer's clock and your Mac's disagree by more than a minute, and the Mac refuses requests it cannot tell are fresh. Set both computers to set the time automatically, in their Date & Time settings, and try again."),
+            RelayReasons.BeforeStart => SendOutcome.Failed(
+                $"Your Mac has only just started texting for other computers, and turned down the request for {to} because this computer signed it a moment before that, so nothing was sent. This computer's clock may be a little behind the Mac's. Try again in a minute."),
             // The Mac had already had a request with this one-time number, so this copy
             // was not sent — but the first one may have been.
             RelayReasons.Replay => SendOutcome.Unknown(

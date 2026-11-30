@@ -152,7 +152,9 @@ ngrok or a router's port forwarding. The Mac refuses anything that arrives that 
 
 Both computers need their clocks set automatically (in **Date & Time** settings, which
 is the default). The Mac refuses a request whose time is more than a minute and a half
-from its own, so a copied request cannot be sent again later.
+from its own, so a copied request cannot be sent again later. It also refuses one
+signed before the relay last started: it forgets which requests it has seen when it
+stops, so this is what keeps a copy from being sent again across a restart.
 
 **Copy the addresses and key** puts all of it on the clipboard, ready to paste into
 something only you can see, such as a note to yourself. **Anybody with the address and
@@ -228,6 +230,7 @@ Yours Truly says what happened in plain words. The ones you might meet:
 | The Messages app is not running on your Mac… | Open Messages on the Mac and make sure you are signed in. |
 | Messages on your Mac did not answer within a minute… | Messages may be stuck. The text may or may not have gone: look in Messages on the Mac before sending again, and quit and reopen Messages there. |
 | This computer's clock and your Mac's disagree… | Switch on **Set time automatically** in Date & Time settings on both computers. |
+| Your Mac has only just started texting for other computers… | The relay on the Mac restarted a moment ago, and this computer's clock is a little behind. Nothing was sent; try again in a minute. |
 | Your Mac is running an older Yours Truly / …different versions of Yours Truly | Update Yours Truly on both computers. |
 | …answered, but could not prove it was your Mac… | The address points at something that is not your Mac, or the key on this computer is not the Mac's. Check both. Nothing is counted as sent, and nothing is counted as failed either: look in Messages on the Mac before sending to that person again. |
 | The Mac's answer couldn't be checked… | Whatever went wrong, the answer was not signed with the key, so it cannot prove the text did not go. Look in Messages on the Mac before sending to that person again. |

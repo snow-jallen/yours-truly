@@ -466,6 +466,52 @@ public sealed class RelayTests : IAsyncDisposable
         Assert.Single(messages.Sent);
     }
 
+    [Fact]
+    public async Task A_request_played_back_after_the_mac_restarts_is_refused()
+    {
+        // The one-time numbers the Mac has seen are forgotten when it restarts, and a
+        // request stays fresh enough for a minute and a half — so a copy played back
+        // to a relay that restarted in that time would otherwise be sent again.
+        var clock = new Clock(new DateTimeOffset(2026, 11, 6, 9, 0, 0, TimeSpan.Zero));
+        var messages = new StubMessages();
+        var before = Mac(messages, clock: clock);
+        var nonce = RelaySignature.NewNonce();
+        var at = clock.Now;
+
+        var (first, _) = await AskAsync(SignedText(before, at: at, nonce: nonce));
+        Assert.Equal(HttpStatusCode.OK, first);
+        await before.DisposeAsync();
+        _servers.Remove(before);
+
+        clock.Now += TimeSpan.FromSeconds(20);
+        var after = Mac(messages, clock: clock);
+        var (again, answer) = await AskAsync(SignedText(after, at: at, nonce: nonce));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, again);
+        Assert.Equal(RelayReasons.BeforeStart, answer!.Reason);
+        Assert.Single(messages.Sent);
+
+        // A request signed since it started goes as usual.
+        Assert.Equal(SendStatus.Sent, (await Asker(after, clock: clock).SendAsync("+14355550101", Message())).Status);
+    }
+
+    [Fact]
+    public async Task A_request_from_before_the_mac_started_is_a_failure_that_is_safe_to_retry()
+    {
+        var clock = new Clock(new DateTimeOffset(2026, 11, 6, 9, 0, 0, TimeSpan.Zero));
+        var messages = new StubMessages();
+        var mac = Mac(messages, clock: clock);
+        var behind = new Clock(clock.Now.AddSeconds(-30));
+
+        var outcome = await Asker(mac, clock: behind).SendAsync("+14355550101", Message());
+
+        // Signed by the Mac, so it can be believed: nothing went.
+        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.False(outcome.StopsRoute);
+        Assert.Contains("only just started", outcome.Error!, StringComparison.Ordinal);
+        Assert.Empty(messages.Sent);
+    }
+
     [Theory]
     [InlineData(-5)]
     [InlineData(5)]

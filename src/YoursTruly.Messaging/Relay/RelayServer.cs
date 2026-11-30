@@ -40,6 +40,7 @@ public sealed class RelayServer : IAsyncDisposable
     private readonly ConcurrentDictionary<string, Queue<DateTimeOffset>> _wrongKeys = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> _seen = new(StringComparer.Ordinal);
     private long _nextSendAt;
+    private long _startedAt = long.MinValue;
     private Task? _loop;
 
     /// <summary>Wrong keys allowed from one address in <see cref="LockoutWindow"/>
@@ -143,6 +144,10 @@ public sealed class RelayServer : IAsyncDisposable
             }
         }
 
+        // Requests signed before now are refused: the one-time numbers seen before a
+        // restart are gone, and a request copied off the network a moment before it
+        // would otherwise still be fresh enough to send again.
+        _startedAt = _clock.GetUtcNow().ToUnixTimeSeconds();
         _loop = Task.Run(LoopAsync);
     }
 
@@ -295,6 +300,12 @@ public sealed class RelayServer : IAsyncDisposable
         {
             Log.Record("relay.refused", Log.Details(("why", "clock")));
             return (HttpStatusCode.Unauthorized, new RelayAnswer { Reason = RelayReasons.Clock }, true);
+        }
+
+        if (time < _startedAt)
+        {
+            Log.Record("relay.refused", Log.Details(("why", "before-start")));
+            return (HttpStatusCode.Unauthorized, new RelayAnswer { Reason = RelayReasons.BeforeStart }, true);
         }
 
         if (!FirstSighting(nonce!, now))
