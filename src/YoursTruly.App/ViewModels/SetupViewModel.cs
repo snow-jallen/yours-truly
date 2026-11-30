@@ -97,7 +97,16 @@ public sealed partial class SetupViewModel : ObservableObject
         // says "not saved yet" the instant it opens, on a settings file that records
         // no path at all.
         _saved = settings with { Lists = _lists, DatabasePath = services.DatabasePath ?? "" };
-        if (_lists.Count != settings.Lists.Count) _store.Save(_saved);
+        if (_lists.Count != settings.Lists.Count)
+        {
+            // Worth doing, not worth failing over: a settings file locked by another
+            // program just now must not stop Setup, and with it the app, opening.
+            try { _store.Save(_saved); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Log.Failure("settings.remember-list", e);
+            }
+        }
 
         if (Drafts.TryGetValue(store.Path, out var draft)) RestoreDraft(draft);
     }
@@ -142,6 +151,16 @@ public sealed partial class SetupViewModel : ObservableObject
 
     private int _autosaveVersion;
     private bool _removed;
+    private bool _retired;
+
+    /// <summary>Called when the screens are rebuilt and this one is no longer shown. A
+    /// change typed just before is not written down after: by then a newer copy of this
+    /// screen owns the settings, and this one's idea of them is out of date.</summary>
+    public void Retire()
+    {
+        _retired = true;
+        _autosaveVersion++;
+    }
 
     /// <summary>The signature, your own mobile, the area code, the list's name and how
     /// the app looks are written down as they change: they are about you rather than
@@ -162,11 +181,14 @@ public sealed partial class SetupViewModel : ObservableObject
 
     private void SaveTheAutosaved()
     {
-        if (_removed) return;
+        if (_removed || _retired) return;
         try
         {
             var now = Current;
-            _store.Save(WithTheAutosaved(_store.Load(), now));
+            var onDisk = _store.Load();
+            // Only the open list's name is typed here. The rest of the lists are whatever
+            // the file says now, not what they were when this screen was built.
+            _store.Save(WithTheAutosaved(onDisk, now) with { Lists = WithOpenListNamed(onDisk.Lists) });
             _saved = WithTheAutosaved(_saved, now);
             OnPropertyChanged(nameof(IsDirty));
             OnPropertyChanged(nameof(SaveHint));
@@ -176,6 +198,16 @@ public sealed partial class SetupViewModel : ObservableObject
             Log.Failure("settings.autosave", e);
             SaveHint2 = "Your last change could not be written down. Press Save to try again.";
         }
+    }
+
+    private IReadOnlyList<SavedList> WithOpenListNamed(IReadOnlyList<SavedList> lists)
+    {
+        if (DatabasePath is not { } open) return lists;
+        var name = Lists.FirstOrDefault(l => string.Equals(l.Path, open, StringComparison.Ordinal))?.Name;
+        if (name is null) return lists;
+        return lists.Any(l => string.Equals(l.Path, open, StringComparison.Ordinal))
+            ? [.. lists.Select(l => string.Equals(l.Path, open, StringComparison.Ordinal) ? l with { Name = name } : l)]
+            : [.. lists, new SavedList(name, open)];
     }
 
     /// <summary>A short line beside Save when writing something down failed.</summary>
