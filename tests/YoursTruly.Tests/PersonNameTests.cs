@@ -15,6 +15,30 @@ public sealed class PersonNameTests
         Assert.Equal(expected, PersonName.LeadingName(text));
 
     [Theory]
+    // Names as the world writes them, not only as one report did.
+    [InlineData("J. Smith", "J. Smith")]
+    [InlineData("J.R. Tolkien", "J.R. Tolkien")]
+    [InlineData("Ludwig van Beethoven", "Ludwig van Beethoven")]
+    [InlineData("Maria de la Cruz", "Maria de la Cruz")]
+    [InlineData("Omar al-Rashid", "Omar al-Rashid")]
+    [InlineData("Siobhán O’Connor", "Siobhán O’Connor")]
+    [InlineData("Дмитрий Иванов", "Дмитрий Иванов")]
+    [InlineData("山田 太郎", "山田 太郎")]
+    [InlineData("Nguyễn Văn An", "Nguyễn Văn An")]
+    public void Reads_names_from_anywhere(string text, string expected) =>
+        Assert.Equal(expected, PersonName.LeadingName(text));
+
+    [Theory]
+    // A particle with no name after it is not part of the name, and initials on their
+    // own are a list marker as often as a person.
+    [InlineData("Ludwig van 0042", "Ludwig")]
+    [InlineData("J. 555-0101", null)]
+    [InlineData("de Silva", null)]
+    [InlineData("COMLINK ADDRESS de LUXE", null)]
+    public void Does_not_take_a_particle_or_an_initial_on_its_own(string text, string? expected) =>
+        Assert.Equal(expected, PersonName.LeadingName(text));
+
+    [Theory]
     // A run usually carries the name and then something else, and asking whether the
     // whole run is a name would throw every one of these away.
     [InlineData("Padme Amidala SW-011", "Padme Amidala")]
