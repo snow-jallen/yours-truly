@@ -66,7 +66,7 @@ public sealed class FollowUpTests
     public void People_who_may_have_it_are_mentioned_and_left_to_the_user()
     {
         Assert.Equal("", FollowUp.MaybeHaveIt(0));
-        Assert.Equal("3 may already have it (the app was closed or stopped while sending to them) — tick them to send again.",
+        Assert.Equal("3 may already have it (nobody could tell whether their copy went — see Sent messages) — tick them to send again.",
             FollowUp.MaybeHaveIt(3));
     }
 }

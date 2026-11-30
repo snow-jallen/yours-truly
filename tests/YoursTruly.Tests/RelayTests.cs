@@ -130,8 +130,11 @@ public sealed class RelayTests : IAsyncDisposable
 
         var outcome = await Asker(mac, "WRONG-WRONG-WRONG-WRONG-WRONG").SendAsync("+14355550101", Message());
 
-        Assert.Equal(SendStatus.Failed, outcome.Status);
+        // The refusal cannot be signed with a key this computer holds, so all it can be
+        // taken as is a hint: it may have come from something pretending to be the Mac.
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
         Assert.Contains("did not accept the key", outcome.Error!, StringComparison.Ordinal);
+        Assert.Contains("couldn't be checked", outcome.Error!, StringComparison.Ordinal);
         Assert.True(outcome.StopsRoute);
         Assert.Empty(messages.Sent);
     }
@@ -361,9 +364,52 @@ public sealed class RelayTests : IAsyncDisposable
 
         var outcome = await asker.SendAsync("+14355550101", Message());
 
+        // Nothing answered the connection, so nothing can have been sent.
+        Assert.Equal(SendStatus.Failed, outcome.Status);
         Assert.Contains("could not reach your Mac", outcome.Error!, StringComparison.Ordinal);
         Assert.Contains("Tailscale", outcome.Error!, StringComparison.Ordinal);
         Assert.DoesNotContain(Key, outcome.Error!, StringComparison.Ordinal);
+    }
+
+    /// <summary>A Mac that took the request and then went quiet, or whose answer was cut off.</summary>
+    private sealed class Lost(Exception failure) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromException<HttpResponseMessage>(failure);
+    }
+
+    public static TheoryData<Exception> LostAfterArriving => new()
+    {
+        new TaskCanceledException("timed out"),
+        new HttpRequestException(HttpRequestError.ResponseEnded, "the Mac hung up"),
+    };
+
+    [Theory]
+    [MemberData(nameof(LostAfterArriving))]
+    public async Task A_mac_that_goes_quiet_after_taking_the_request_may_have_sent_it(Exception lost)
+    {
+        var outcome = await new RelayTextSender(new HttpClient(new Lost(lost)),
+            new MacRelaySettings { Address = "office-mac", Key = Key }).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
+        Assert.Contains("before sending to this person again", outcome.Error!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Messages_on_the_mac_not_answering_is_may_have_gone_not_failed()
+    {
+        var messages = new StubMessages
+        {
+            Refuse = SendOutcome.Unknown("Messages didn't answer within a minute.")
+                with { Reason = MessagesReasons.NoAnswer, StopsRoute = true },
+        };
+        var mac = Mac(messages);
+
+        var outcome = await Asker(mac).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
+        Assert.Contains("may or may not have gone", outcome.Error!, StringComparison.Ordinal);
+        Assert.True(outcome.StopsRoute);
     }
 
     [Fact]
@@ -418,6 +464,52 @@ public sealed class RelayTests : IAsyncDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, again);
         Assert.Equal(RelayReasons.Replay, answer!.Reason);
         Assert.Single(messages.Sent);
+    }
+
+    [Fact]
+    public async Task A_request_played_back_after_the_mac_restarts_is_refused()
+    {
+        // The one-time numbers the Mac has seen are forgotten when it restarts, and a
+        // request stays fresh enough for a minute and a half — so a copy played back
+        // to a relay that restarted in that time would otherwise be sent again.
+        var clock = new Clock(new DateTimeOffset(2026, 11, 6, 9, 0, 0, TimeSpan.Zero));
+        var messages = new StubMessages();
+        var before = Mac(messages, clock: clock);
+        var nonce = RelaySignature.NewNonce();
+        var at = clock.Now;
+
+        var (first, _) = await AskAsync(SignedText(before, at: at, nonce: nonce));
+        Assert.Equal(HttpStatusCode.OK, first);
+        await before.DisposeAsync();
+        _servers.Remove(before);
+
+        clock.Now += TimeSpan.FromSeconds(20);
+        var after = Mac(messages, clock: clock);
+        var (again, answer) = await AskAsync(SignedText(after, at: at, nonce: nonce));
+
+        Assert.Equal(HttpStatusCode.Unauthorized, again);
+        Assert.Equal(RelayReasons.BeforeStart, answer!.Reason);
+        Assert.Single(messages.Sent);
+
+        // A request signed since it started goes as usual.
+        Assert.Equal(SendStatus.Sent, (await Asker(after, clock: clock).SendAsync("+14355550101", Message())).Status);
+    }
+
+    [Fact]
+    public async Task A_request_from_before_the_mac_started_is_a_failure_that_is_safe_to_retry()
+    {
+        var clock = new Clock(new DateTimeOffset(2026, 11, 6, 9, 0, 0, TimeSpan.Zero));
+        var messages = new StubMessages();
+        var mac = Mac(messages, clock: clock);
+        var behind = new Clock(clock.Now.AddSeconds(-30));
+
+        var outcome = await Asker(mac, clock: behind).SendAsync("+14355550101", Message());
+
+        // Signed by the Mac, so it can be believed: nothing went.
+        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.False(outcome.StopsRoute);
+        Assert.Contains("only just started", outcome.Error!, StringComparison.Ordinal);
+        Assert.Empty(messages.Sent);
     }
 
     [Theory]
@@ -491,7 +583,7 @@ public sealed class RelayTests : IAsyncDisposable
         var outcome = await new RelayTextSender(new HttpClient(new Recorder()),
             new MacRelaySettings { Address = "office-mac", Key = Key }).SendAsync("+14355550101", Message());
 
-        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
         Assert.Contains("could not prove it was your Mac", outcome.Error!, StringComparison.Ordinal);
     }
 
@@ -502,7 +594,7 @@ public sealed class RelayTests : IAsyncDisposable
         var outcome = await new RelayTextSender(new HttpClient(new Recorder(signature: forged)),
             new MacRelaySettings { Address = "office-mac", Key = Key }).SendAsync("+14355550101", Message());
 
-        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
         Assert.Contains("could not prove it was your Mac", outcome.Error!, StringComparison.Ordinal);
     }
 
@@ -514,6 +606,104 @@ public sealed class RelayTests : IAsyncDisposable
             new MacRelaySettings { Address = "office-mac", Key = Key }).SendAsync("+14355550101", Message());
 
         Assert.Contains("older Yours Truly", outcome.Error!, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, RelayReasons.Busy)]
+    [InlineData(HttpStatusCode.Unauthorized, RelayReasons.WrongKey)]
+    [InlineData(HttpStatusCode.TooManyRequests, RelayReasons.LockedOut)]
+    [InlineData(HttpStatusCode.Forbidden, RelayReasons.NotPrivate)]
+    [InlineData(HttpStatusCode.BadRequest, RelayReasons.BadRequest)]
+    public async Task An_unsigned_refusal_is_never_taken_as_nothing_sent(HttpStatusCode status, string reason)
+    {
+        // Something between here and the Mac could pass the request on, let the Mac send
+        // it, and answer with a refusal of its own. Only a signed answer says nothing went.
+        var outcome = await new RelayTextSender(new HttpClient(new Recorder(status, new RelayAnswer { Reason = reason }, signature: "00")),
+            new MacRelaySettings { Address = "office-mac", Key = Key }).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
+        Assert.Contains("The Mac's answer couldn't be checked", outcome.Error!, StringComparison.Ordinal);
+        Assert.Contains("+14355550101 may or may not have gone", outcome.Error!, StringComparison.Ordinal);
+        Assert.Contains("Look in Messages on the Mac", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("nothing was sent", outcome.Error!, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task A_signed_replay_refusal_does_not_claim_nothing_went()
+    {
+        // The Mac had already seen this request, so the first copy of it may have sent the text.
+        var outcome = await new RelayTextSender(new HttpClient(new SignedAnswer(HttpStatusCode.Unauthorized, new RelayAnswer { Reason = RelayReasons.Replay })),
+            new MacRelaySettings { Address = "office-mac", Key = Key }).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
+        Assert.DoesNotContain("sent nothing", outcome.Error!, StringComparison.Ordinal);
+        Assert.Contains("Look in Messages on the Mac", outcome.Error!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_signed_busy_answer_is_believed_to_mean_nothing_went()
+    {
+        var outcome = await new RelayTextSender(new HttpClient(new SignedAnswer(HttpStatusCode.ServiceUnavailable, new RelayAnswer { Reason = RelayReasons.Busy })),
+            new MacRelaySettings { Address = "office-mac", Key = Key }).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.Contains("nothing was sent", outcome.Error!, StringComparison.Ordinal);
+    }
+
+    /// <summary>Answers the way the Mac does once it has accepted a request: signed with
+    /// the key, over the request's own one-time number.</summary>
+    private sealed class SignedAnswer(HttpStatusCode status, RelayAnswer answer) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var nonce = request.Headers.GetValues(RelaySignature.NonceHeader).Single();
+            var bytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(answer);
+            var time = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var response = new HttpResponseMessage(status) { Content = new ByteArrayContent(bytes) };
+            response.Headers.Add(RelaySignature.TimeHeader, time.ToString(CultureInfo.InvariantCulture));
+            response.Headers.Add(RelaySignature.SignatureHeader, RelaySignature.ForAnswer(Key, (int)status, time, nonce, bytes));
+            return Task.FromResult(response);
+        }
+    }
+
+    [Fact]
+    public async Task The_mac_signs_no_answer_to_a_request_whose_signature_it_did_not_accept()
+    {
+        var mac = Mac(new StubMessages());
+        using var http = new HttpClient();
+
+        // A wrong key, and a right one tampered with: both carry a one-time number that a
+        // man in the middle would like a signed refusal for.
+        var wrong = SignedText(mac, key: "WRONG-WRONG-WRONG-WRONG-WRONG");
+        var tampered = SignedText(mac);
+        tampered.Content = new StringContent("""{"to":"+14355550199","text":"Something else"}""", Encoding.UTF8, "application/json");
+
+        foreach (var request in new[] { wrong, tampered })
+        {
+            using var response = await http.SendAsync(request);
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.False(response.Headers.Contains(RelaySignature.SignatureHeader));
+        }
+
+        // Locked out now, and that refusal comes before the signature is checked too.
+        for (var i = 0; i < RelayServer.WrongKeysAllowed; i++)
+            (await http.SendAsync(SignedText(mac, key: "WRONG"))).Dispose();
+        using var locked = await http.SendAsync(SignedText(mac));
+        Assert.Equal(HttpStatusCode.TooManyRequests, locked.StatusCode);
+        Assert.False(locked.Headers.Contains(RelaySignature.SignatureHeader));
+    }
+
+    [Fact]
+    public async Task The_mac_signs_its_answer_to_a_request_it_did_accept()
+    {
+        var mac = Mac(new StubMessages());
+        using var http = new HttpClient();
+
+        using var sent = await http.SendAsync(SignedText(mac));
+        using var skewed = await http.SendAsync(SignedText(mac, at: DateTimeOffset.UtcNow.AddMinutes(10)));
+
+        Assert.True(sent.Headers.Contains(RelaySignature.SignatureHeader));
+        Assert.True(skewed.Headers.Contains(RelaySignature.SignatureHeader));
     }
 
     // --- what cannot lock anybody out -------------------------------------------------
@@ -643,6 +833,33 @@ public sealed class RelayTests : IAsyncDisposable
     }
 
     [Fact]
+    public void A_damaged_allowance_file_does_not_stop_the_relay_starting()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"yourstruly-allowance-{Guid.NewGuid():N}.txt");
+        try
+        {
+            var clock = new Clock(new DateTimeOffset(2026, 11, 6, 9, 0, 0, TimeSpan.Zero));
+            var good = clock.Now.AddMinutes(-5).ToUnixTimeMilliseconds();
+            File.WriteAllLines(file,
+            [
+                "99999999999999999",       // past the year 9999
+                long.MaxValue.ToString(CultureInfo.InvariantCulture),
+                "-62135596800001",          // before the year 1, once it has a sign
+                "garbage",
+                good.ToString(CultureInfo.InvariantCulture),
+            ]);
+
+            var allowance = new SendAllowance(perHour: 100, perDay: 10, clock, file);
+
+            Assert.Equal((9, 9), allowance.Remaining);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
     public void The_allowance_file_holds_times_and_nothing_else()
     {
         var file = Path.Combine(Path.GetTempPath(), $"yourstruly-allowance-{Guid.NewGuid():N}.txt");
@@ -748,6 +965,19 @@ public sealed class RelayTests : IAsyncDisposable
             NetworkScope.Who(IPAddress.Parse("2601:681:4100:12a0::5")),
             NetworkScope.Who(IPAddress.Parse("2601:681:4100:12a1::5")));
         Assert.Equal("192.168.1.20", NetworkScope.Who(IPAddress.Parse("::ffff:192.168.1.20")));
+    }
+
+    [Theory]
+    [InlineData("fe80::1c2b:3d4e:5f60:7a8b%4", "fe80::9a8b:7c6d:5e4f:3a2b%4")] // link-local: every device shares fe80::/64
+    [InlineData("fe80::1%4", "fe80::1%5")]                                      // the same address on another link
+    [InlineData("fd12:3456:789a:1::5", "fd12:3456:789a:1::6")]                      // unique-local, one home network
+    [InlineData("fd7a:115c:a1e0::1", "fd7a:115c:a1e0::2")]                          // Tailscale: one /48 for a whole tailnet
+    public void Neighbours_on_a_shared_local_prefix_are_counted_one_by_one(string one, string other)
+    {
+        // Otherwise one computer with a wrong key locks out everyone reaching the Mac by
+        // its .local name, or every other computer on the tailnet.
+        Assert.NotEqual(NetworkScope.Who(IPAddress.Parse(one)), NetworkScope.Who(IPAddress.Parse(other)));
+        Assert.Equal(NetworkScope.Who(IPAddress.Parse(one)), NetworkScope.Who(IPAddress.Parse(one)));
     }
 
     [Fact]

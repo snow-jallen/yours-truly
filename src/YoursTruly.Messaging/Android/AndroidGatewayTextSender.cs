@@ -76,10 +76,18 @@ public sealed class AndroidGatewayTextSender(HttpClient http, AndroidGatewaySett
         {
             throw;
         }
-        catch (Exception failure) when (failure is HttpRequestException or TimeoutException or OperationCanceledException)
+        catch (HttpRequestException failure) when (NeverArrived.Is(failure))
         {
             return SendOutcome.Stopped(
                 $"Yours Truly could not reach your phone at {settings.BaseUrl}. Check the phone is awake, on the same Wi-Fi as this computer, and that the SMS Gateway app still shows Local Server as on — its address changes when it rejoins the network.");
+        }
+        catch (Exception failure) when (failure is HttpRequestException or TimeoutException or OperationCanceledException)
+        {
+            // The request may have reached the phone and been queued before the answer
+            // was lost, so this is not a failure that "Try again" should send twice.
+            return SendOutcome.Unknown(
+                $"Your phone stopped answering while it was being asked to text {address.Trim()}, so it may or may not have sent it. Look in the phone's Messages app before sending to this person again, and check the phone is awake and on the same Wi-Fi as this computer.")
+                with { StopsRoute = true };
         }
         catch (Exception failure)
         {

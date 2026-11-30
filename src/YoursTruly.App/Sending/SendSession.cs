@@ -9,7 +9,8 @@ using YoursTruly.Messaging.Settings;
 namespace YoursTruly.App.Sending;
 
 /// <summary>One send, as the Send screen hands it over: everything the send needs and
-/// nothing it would have to look up again.</summary>
+/// nothing it would have to look up again. <paramref name="Follows"/> is the earlier
+/// send of this same message that this one finishes, when it does.</summary>
 public sealed record SendRequest(
     string Subject,
     string Body,
@@ -17,7 +18,8 @@ public sealed record SendRequest(
     IReadOnlyList<Recipient> Chosen,
     Channel? Via,
     string? RecordingUrl,
-    bool SpeakAloud);
+    bool SpeakAloud,
+    Guid? Follows = null);
 
 /// <summary>How the last send ended.</summary>
 public enum SendEnd { Finished, Stopped, BrokeOff }
@@ -169,7 +171,7 @@ public sealed partial class SendSession(
         {
             var batch = await service.SendAsync(
                 request.Subject, request.Body, request.AudienceDescription, request.Chosen,
-                progress, request.Via, request.RecordingUrl, request.SpeakAloud, stop);
+                progress, request.Via, request.RecordingUrl, request.SpeakAloud, request.Follows, stop);
 
             LastBatch = batch.Id;
             var tally = await new MessageLogService(db).TallyAsync(batch.Id);

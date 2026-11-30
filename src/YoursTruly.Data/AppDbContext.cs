@@ -93,6 +93,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
         {
             e.Property(m => m.Id).ValueGeneratedNever();
             e.HasIndex(m => m.CreatedAt);
+            e.HasIndex(m => m.FollowsBatchId);
             e.HasMany(m => m.Deliveries)
                 .WithOne(d => d.MessageBatch!)
                 .HasForeignKey(d => d.MessageBatchId)

@@ -60,6 +60,11 @@ public sealed class BlueBubblesTextSender(HttpClient http, BlueBubblesSettings s
         using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         patience.CancelAfter(Patience);
         var token = patience.Token;
+
+        // Set once a send request is on its way. Before then a failure has sent
+        // nothing; after it, the Mac may have the request, and a lost answer is not
+        // a failure that "Try again" should send twice.
+        var handedOver = false;
         try
         {
             var asked = await AskWhichServiceAsync(number, token);
@@ -74,6 +79,7 @@ public sealed class BlueBubblesTextSender(HttpClient http, BlueBubblesSettings s
             SendOutcome outcome = SendOutcome.Failed("Nothing was sent.");
             for (var i = 0; i < services.Length; i++)
             {
+                handedOver = true;
                 var (result, worthRetrying) = await SendOnceAsync(services[i], number, message.Body, method, token);
                 outcome = result;
                 if (result.Status == SendStatus.Sent || !worthRetrying) break;
@@ -86,11 +92,16 @@ public sealed class BlueBubblesTextSender(HttpClient http, BlueBubblesSettings s
         }
         catch (OperationCanceledException)
         {
-            return SendOutcome.Failed(TookTooLong(number));
+            return handedOver ? SendOutcome.Unknown(TookTooLong(number)) : SendOutcome.Failed(TookTooLong(number));
+        }
+        catch (HttpRequestException failure) when (!handedOver || NeverArrived.Is(failure))
+        {
+            return SendOutcome.Stopped(Unreachable);
         }
         catch (HttpRequestException)
         {
-            return SendOutcome.Stopped(Unreachable);
+            return SendOutcome.Unknown(
+                $"The connection to your Mac dropped while it was sending to {number}, so Messages may or may not have sent it — look in Messages on the Mac before sending to this person again.");
         }
         catch (Exception)
         {
@@ -173,12 +184,16 @@ public sealed class BlueBubblesTextSender(HttpClient http, BlueBubblesSettings s
         var answer = await response.Content.ReadAsStringAsync(cancellation);
 
         if (response.IsSuccessStatusCode) return (SendOutcome.Sent(IdFrom(answer)), false);
+
+        // Something between here and the Mac gave up waiting for it after passing the
+        // request on — Cloudflare's 524 says exactly that. The Mac may yet send it.
+        if (response.StatusCode is HttpStatusCode.GatewayTimeout || (int)response.StatusCode == 524)
+            return (SendOutcome.Unknown(TookTooLong(number)), false);
         if (Refusal(response.StatusCode) is { } refused) return (refused, false);
-        if (response.StatusCode == HttpStatusCode.GatewayTimeout) return (SendOutcome.Failed(TookTooLong(number)), false);
 
         if (response.StatusCode == HttpStatusCode.InternalServerError)
         {
-            if (GaveUpWaiting(answer)) return (SendOutcome.Failed(TookTooLong(number)), false);
+            if (GaveUpWaiting(answer)) return (SendOutcome.Unknown(TookTooLong(number)), false);
             return (SendOutcome.Failed(
                 $"Messages on your Mac would not send to {number}. If that person has no iMessage, your iPhone has to be on, online, and set up to forward text messages to that Mac — on the phone, Settings, Apps, Messages, Text Message Forwarding."),
                 true);

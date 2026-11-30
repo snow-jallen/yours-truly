@@ -15,7 +15,7 @@ namespace YoursTruly.Data.Migrations
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
-            modelBuilder.HasAnnotation("ProductVersion", "10.0.12");
+            modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
 
             modelBuilder.Entity("YoursTruly.Data.Entities.ContactPoint", b =>
                 {
@@ -175,6 +175,9 @@ namespace YoursTruly.Data.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("TEXT");
 
+                    b.Property<Guid?>("FollowsBatchId")
+                        .HasColumnType("TEXT");
+
                     b.Property<DateTime?>("SentAt")
                         .HasColumnType("TEXT");
 
@@ -187,6 +190,8 @@ namespace YoursTruly.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("CreatedAt");
+
+                    b.HasIndex("FollowsBatchId");
 
                     b.ToTable("MessageBatches");
                 });

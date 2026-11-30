@@ -47,7 +47,10 @@ This is deliberately small, so it is easy to trust:
 - **The key itself never crosses the network.** Your other computer proves it has the
   key by signing each request with it, and the Mac signs each answer the same way. A
   request copied off the network cannot be sent again, and something pretending to be
-  your Mac can neither learn the key nor claim a text went when it did not.
+  your Mac can neither learn the key nor claim a text went when it did not. The Mac
+  signs an answer only once it has checked the request's own signature, and an answer
+  that is not signed is never taken to mean nothing was sent: the text is listed as
+  "may have been sent" instead, so "Try again" leaves that person alone.
 - **It locks out a computer that gets the key wrong five times**, for ten minutes. A
   web page open in somebody's browser cannot trigger that; the Mac refuses anything a
   browser sends before counting it.
@@ -149,7 +152,9 @@ ngrok or a router's port forwarding. The Mac refuses anything that arrives that 
 
 Both computers need their clocks set automatically (in **Date & Time** settings, which
 is the default). The Mac refuses a request whose time is more than a minute and a half
-from its own, so a copied request cannot be sent again later.
+from its own, so a copied request cannot be sent again later. It also refuses one
+signed before the relay last started: it forgets which requests it has seen when it
+stops, so this is what keeps a copy from being sent again across a restart.
 
 **Copy the addresses and key** puts all of it on the clipboard, ready to paste into
 something only you can see, such as a note to yourself. **Anybody with the address and
@@ -216,7 +221,7 @@ Yours Truly says what happened in plain words. The ones you might meet:
 | What Yours Truly says | What to do |
 | --- | --- |
 | …could not reach your Mac at… | The Mac is asleep or off, you are not logged in on it, or the relay has been switched off or stopped from its menu. Or this computer is not on the Mac's network or Tailscale. Try the Tailscale address. |
-| Your Mac did not accept the key | Copy the key again from Setup on the Mac. Somebody may have pressed **Make a new key**. |
+| Your Mac did not accept the key | Copy the key again from Setup on the Mac. Somebody may have pressed **Make a new key**. Until the key is right the Mac cannot sign its answer, so the first text is listed as "may have been sent": check Messages on the Mac before sending to that person again. |
 | …stopped answering this computer for a few minutes | Five wrong keys. Fix the key, wait ten minutes, try again. |
 | …only answers computers on its own network or on your Tailscale network… | This computer is reaching the Mac from outside, or through a tunnel or proxy. Put both on Tailscale and use the Tailscale address. |
 | Your Mac has paused texting for other computers | Click the Yours Truly icon in the Mac's menu bar and choose **Resume**. |
@@ -225,8 +230,11 @@ Yours Truly says what happened in plain words. The ones you might meet:
 | The Messages app is not running on your Mac… | Open Messages on the Mac and make sure you are signed in. |
 | Messages on your Mac did not answer within a minute… | Messages may be stuck. The text may or may not have gone: look in Messages on the Mac before sending again, and quit and reopen Messages there. |
 | This computer's clock and your Mac's disagree… | Switch on **Set time automatically** in Date & Time settings on both computers. |
+| Your Mac has only just started texting for other computers… | The relay on the Mac restarted a moment ago, and this computer's clock is a little behind. Nothing was sent; try again in a minute. |
 | Your Mac is running an older Yours Truly / …different versions of Yours Truly | Update Yours Truly on both computers. |
-| …answered, but could not prove it was your Mac… | The address points at something that is not your Mac, or the key on this computer is not the Mac's. Check both. Nothing is counted as sent. |
+| …answered, but could not prove it was your Mac… | The address points at something that is not your Mac, or the key on this computer is not the Mac's. Check both. Nothing is counted as sent, and nothing is counted as failed either: look in Messages on the Mac before sending to that person again. |
+| The Mac's answer couldn't be checked… | Whatever went wrong, the answer was not signed with the key, so it cannot prove the text did not go. Look in Messages on the Mac before sending to that person again. |
 | That address reached something, but not Yours Truly on a Mac | The address or port is wrong. The port is usually `:47474`. |
 | Your Mac took too long to answer… | It may still have sent it. Look in Messages on the Mac before sending to that person again, so they do not get it twice. |
 | Your Mac was busy sending other texts… | Several computers asked at once. Try again in a minute. |
+| Your Mac had already been handed this request… | The same request reached the Mac twice. The first copy may have sent the text: look in Messages on the Mac before sending again. |

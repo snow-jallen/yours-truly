@@ -40,6 +40,7 @@ public sealed class RelayServer : IAsyncDisposable
     private readonly ConcurrentDictionary<string, Queue<DateTimeOffset>> _wrongKeys = new();
     private readonly ConcurrentDictionary<string, DateTimeOffset> _seen = new(StringComparer.Ordinal);
     private long _nextSendAt;
+    private long _startedAt = long.MinValue;
     private Task? _loop;
 
     /// <summary>Wrong keys allowed from one address in <see cref="LockoutWindow"/>
@@ -143,6 +144,10 @@ public sealed class RelayServer : IAsyncDisposable
             }
         }
 
+        // Requests signed before now are refused: the one-time numbers seen before a
+        // restart are gone, and a request copied off the network a moment before it
+        // would otherwise still be fresh enough to send again.
+        _startedAt = _clock.GetUtcNow().ToUnixTimeSeconds();
         _loop = Task.Run(LoopAsync);
     }
 
@@ -202,9 +207,8 @@ public sealed class RelayServer : IAsyncDisposable
     {
         try
         {
-            var nonce = context.Request.Headers[RelaySignature.NonceHeader];
-            var (status, answer) = await AnswerAsync(context.Request);
-            await WriteAsync(context.Response, status, answer, RelaySignature.IsNonce(nonce) ? nonce : null);
+            var (status, answer, signOver) = await AnswerAsync(context.Request);
+            await WriteAsync(context.Response, status, answer, signOver);
         }
         catch (Exception e)
         {
@@ -219,14 +223,27 @@ public sealed class RelayServer : IAsyncDisposable
         catch (Exception) { try { context.Response.Abort(); } catch (Exception) { /* already gone */ } }
     }
 
-    private async Task<(HttpStatusCode, RelayAnswer)> AnswerAsync(HttpListenerRequest request)
+    /// <summary>The answer, and the one-time number to sign it over — only once the
+    /// request's own signature has been checked. A refusal made before then goes
+    /// unsigned: signing it would hand anybody who relays a request a refusal signed
+    /// over that request's number, to show the computer asking while the request itself
+    /// goes on to the Mac and is sent.</summary>
+    private async Task<(HttpStatusCode, RelayAnswer, string? SignOver)> AnswerAsync(HttpListenerRequest request)
     {
+        var (status, answer, verified) = await CheckAndAnswerAsync(request);
+        return (status, answer, verified ? request.Headers[RelaySignature.NonceHeader] : null);
+    }
+
+    private async Task<(HttpStatusCode, RelayAnswer, bool Verified)> CheckAndAnswerAsync(HttpListenerRequest request)
+    {
+        static (HttpStatusCode, RelayAnswer, bool) Unchecked(HttpStatusCode status, RelayAnswer answer) => (status, answer, false);
+
         // 1. Where it came from. Before anything else, and not counted against anybody.
         if (!_allowed(request.RemoteEndPoint.Address, request.LocalEndPoint.Address)
             || NetworkScope.CameThroughAProxy(request.Headers))
         {
             Log.Record("relay.refused", Log.Details(("why", "not-private")));
-            return (HttpStatusCode.Forbidden, new RelayAnswer { Reason = RelayReasons.NotPrivate });
+            return Unchecked(HttpStatusCode.Forbidden, new RelayAnswer { Reason = RelayReasons.NotPrivate });
         }
 
         // 2. A web page. Any page open in a browser on this network can make requests
@@ -235,19 +252,19 @@ public sealed class RelayServer : IAsyncDisposable
         if (FromABrowser(request))
         {
             Log.Record("relay.refused", Log.Details(("why", "browser")));
-            return (HttpStatusCode.Forbidden, new RelayAnswer { Reason = RelayReasons.BadRequest });
+            return Unchecked(HttpStatusCode.Forbidden, new RelayAnswer { Reason = RelayReasons.BadRequest });
         }
 
         var who = NetworkScope.Who(request.RemoteEndPoint.Address);
         if (LockedOut(who))
-            return (HttpStatusCode.TooManyRequests, new RelayAnswer { Reason = RelayReasons.LockedOut });
+            return Unchecked(HttpStatusCode.TooManyRequests, new RelayAnswer { Reason = RelayReasons.LockedOut });
 
         // 3. The key itself, the old way. Never compared, so it can be neither guessed
         // at nor counted: the computer sending it just needs updating.
         if (request.Headers["Authorization"] is not null)
         {
             Log.Record("relay.refused", Log.Details(("why", "update")));
-            return (HttpStatusCode.Unauthorized, new RelayAnswer
+            return Unchecked(HttpStatusCode.Unauthorized, new RelayAnswer
             {
                 Sent = false, Reason = RelayReasons.Update, Error = RelayReasons.UpdateSentence,
             });
@@ -260,12 +277,12 @@ public sealed class RelayServer : IAsyncDisposable
             || !RelaySignature.TryReadTime(request.Headers[RelaySignature.TimeHeader], out var time))
         {
             Log.Record("relay.refused", Log.Details(("why", "unsigned")));
-            return (HttpStatusCode.Unauthorized, new RelayAnswer { Reason = RelayReasons.WrongKey });
+            return Unchecked(HttpStatusCode.Unauthorized, new RelayAnswer { Reason = RelayReasons.WrongKey });
         }
 
         var body = await ReadAsync(request);
         if (body is null)
-            return (HttpStatusCode.BadRequest, new RelayAnswer { Reason = RelayReasons.BadRequest });
+            return Unchecked(HttpStatusCode.BadRequest, new RelayAnswer { Reason = RelayReasons.BadRequest });
 
         // 5. The signature: this is a key being tried, so a wrong one counts.
         var path = request.Url?.AbsolutePath ?? "";
@@ -274,7 +291,7 @@ public sealed class RelayServer : IAsyncDisposable
         {
             RememberWrongKey(who);
             Log.Record("relay.refused", Log.Details(("why", "wrong-key")));
-            return (HttpStatusCode.Unauthorized, new RelayAnswer { Reason = RelayReasons.WrongKey });
+            return Unchecked(HttpStatusCode.Unauthorized, new RelayAnswer { Reason = RelayReasons.WrongKey });
         }
 
         // 6. Fresh, and never seen before.
@@ -282,13 +299,19 @@ public sealed class RelayServer : IAsyncDisposable
         if ((now - DateTimeOffset.FromUnixTimeSeconds(time)).Duration() > RelaySignature.Skew)
         {
             Log.Record("relay.refused", Log.Details(("why", "clock")));
-            return (HttpStatusCode.Unauthorized, new RelayAnswer { Reason = RelayReasons.Clock });
+            return (HttpStatusCode.Unauthorized, new RelayAnswer { Reason = RelayReasons.Clock }, true);
+        }
+
+        if (time < _startedAt)
+        {
+            Log.Record("relay.refused", Log.Details(("why", "before-start")));
+            return (HttpStatusCode.Unauthorized, new RelayAnswer { Reason = RelayReasons.BeforeStart }, true);
         }
 
         if (!FirstSighting(nonce!, now))
         {
             Log.Record("relay.refused", Log.Details(("why", "replay")));
-            return (HttpStatusCode.Unauthorized, new RelayAnswer { Reason = RelayReasons.Replay });
+            return (HttpStatusCode.Unauthorized, new RelayAnswer { Reason = RelayReasons.Replay }, true);
         }
 
         if (request.HttpMethod == "GET" && path == RelayProtocol.PingPath)
@@ -297,13 +320,16 @@ public sealed class RelayServer : IAsyncDisposable
             return (HttpStatusCode.OK, new RelayAnswer
             {
                 App = "Yours Truly", Version = _version, Paused = Paused, HourLeft = hour, DayLeft = day,
-            });
+            }, true);
         }
 
         if (request.HttpMethod == "POST" && path == RelayProtocol.TextPath)
-            return await SendAsync(body);
+        {
+            var (status, answer) = await SendAsync(body);
+            return (status, answer, true);
+        }
 
-        return (HttpStatusCode.NotFound, new RelayAnswer { Reason = RelayReasons.BadRequest });
+        return (HttpStatusCode.NotFound, new RelayAnswer { Reason = RelayReasons.BadRequest }, true);
     }
 
     private async Task<(HttpStatusCode, RelayAnswer)> SendAsync(byte[] body)
@@ -351,7 +377,8 @@ public sealed class RelayServer : IAsyncDisposable
                 }
                 catch (OperationCanceledException)
                 {
-                    outcome = SendOutcome.Failed("Messages did not answer in time.") with { Reason = MessagesReasons.NoAnswer };
+                    // Messages had it when it went quiet, so it may have gone.
+                    outcome = SendOutcome.Unknown("Messages did not answer in time.") with { Reason = MessagesReasons.NoAnswer };
                 }
             }
 
@@ -502,8 +529,10 @@ public sealed class RelayServer : IAsyncDisposable
         DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
     };
 
-    /// <summary>Every answer to a request that gave a one-time number is signed over
-    /// it, so the computer asking knows this Mac — the one with the key — wrote it.</summary>
+    /// <summary>Every answer to a request whose signature was accepted is signed over its
+    /// one-time number, so the computer asking knows this Mac — the one with the key —
+    /// wrote it. Anything else goes unsigned, and the computer asking does not take it
+    /// as proof that nothing was sent.</summary>
     private async Task WriteAsync(HttpListenerResponse response, HttpStatusCode status, RelayAnswer answer, string? nonce)
     {
         var bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(answer, Quiet));
@@ -511,13 +540,13 @@ public sealed class RelayServer : IAsyncDisposable
         response.ContentType = "application/json; charset=utf-8";
         response.ContentLength64 = bytes.Length;
 
+        // The time goes on every answer, signed or not: it is how the computer asking
+        // tells this Mac's unsigned refusals from a Mac too old to sign anything.
+        var time = _clock.GetUtcNow().ToUnixTimeSeconds();
+        response.Headers[RelaySignature.TimeHeader] = time.ToString(CultureInfo.InvariantCulture);
         if (nonce is not null)
-        {
-            var time = _clock.GetUtcNow().ToUnixTimeSeconds();
-            response.Headers[RelaySignature.TimeHeader] = time.ToString(CultureInfo.InvariantCulture);
             response.Headers[RelaySignature.SignatureHeader] =
                 RelaySignature.ForAnswer(_key, (int)status, time, nonce, bytes);
-        }
 
         await response.OutputStream.WriteAsync(bytes);
         response.Close();

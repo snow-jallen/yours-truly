@@ -110,6 +110,8 @@ public sealed class MessagesTextSenderTests
         var osascript = new FakeOsascript(throws: new TimeoutException());
         var outcome = await Sender(osascript).SendAsync("+14355550101", Message());
 
+        // It may have gone: Messages got the request before it stopped answering.
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
         Assert.Contains("didn't answer within a minute", outcome.Error!, StringComparison.Ordinal);
         Assert.Contains("may or may not have gone", outcome.Error!, StringComparison.Ordinal);
         Assert.Equal(MessagesReasons.NoAnswer, outcome.Reason);

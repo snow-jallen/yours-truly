@@ -184,6 +184,12 @@ public sealed partial class SendViewModel : ObservableObject
     private IReadOnlySet<Guid> _leftOut = new HashSet<Guid>();
     private int _leftOutShown;
 
+    /// <summary>The earlier send this screen was opened from, and the message it sent.
+    /// A send of that same message is recorded as following it, so who has it is
+    /// counted across both — otherwise the earlier one goes on offering "Send to the
+    /// rest" after the rest have it. A changed message is a new one, and follows nothing.</summary>
+    private EarlierSend? _follows;
+
     public bool IsFollowUp => FollowUpLine.Length > 0;
     public bool CanTickLeftOut => _leftOutShown > 0;
 
@@ -700,6 +706,7 @@ public sealed partial class SendViewModel : ObservableObject
     public void FocusGroup(Guid groupId)
     {
         ForgetFollowUp();
+        _follows = null;
         ClearFilters();
         _deselected.Clear();
         SavingGroup = false;
@@ -725,6 +732,7 @@ public sealed partial class SendViewModel : ObservableObject
         await using (var db = services.Db())
             earlier = await new MessageLogService(db).EarlierSendAsync(batchId);
         if (earlier is null) return;
+        _follows = earlier;
 
         ClearFilters();
         SavingGroup = false;
@@ -1143,10 +1151,16 @@ public sealed partial class SendViewModel : ObservableObject
             ("body", Redact.Text(Signed)), ("subject", Redact.Text(Subject))));
 
         var list = services.DatabasePath;
+        var follows = _follows is { } earlier
+                      && earlier.Body == Signed
+                      && (earlier.Subject ?? "") == (string.IsNullOrWhiteSpace(Subject) ? "" : Subject)
+            ? earlier.Id
+            : (Guid?)null;
         var started = await Session.SendAsync(new SendRequest(
             Subject, Signed, Describe(chosen.Count), chosen, Override,
-            HasRecording ? RecordingUrl : null, SpeakAloud));
+            HasRecording ? RecordingUrl : null, SpeakAloud, follows));
         if (!started) return;
+        _follows = null;
 
         // Gone, or as much of it as was going to: the draft has done its job, unless
         // somebody has started writing the next one meanwhile.
