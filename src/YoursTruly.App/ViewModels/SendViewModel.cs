@@ -33,8 +33,7 @@ public sealed partial class SendRow : ObservableObject
     public Guid Id => Person.Id;
     public string Name => Person.SortName;
     public string Age => Person.Age?.ToString() ?? "—";
-    public string Birthday => Person.BirthMonth is int m && Person.BirthDay is int d
-        ? $"{d} {Months[m - 1]}" : "—";
+    public string Birthday => Core.Domain.Birthday.Short(Person.BirthMonth, Person.BirthDay);
 
     /// <summary>Editable here as well as on the People screen: deciding how to reach
     /// somebody usually occurs to you while looking at who is about to be sent to.</summary>
@@ -84,22 +83,11 @@ public sealed partial class SendRow : ObservableObject
     public string Note => Person.Notes ?? "";
     public bool HasNote => Person.HasNote;
 
-    private string Problem => AsChosen.Reachability.Reason switch
-    {
-        UnreachableReason.NoChannelChosen => "no channel chosen",
-        UnreachableReason.MissingAddress => Channels.Has(Channel.Email) && !Channels.Has(Channel.Text)
-            ? "no email address" : "no phone number",
-        UnreachableReason.ChannelNotSupported => "channel not supported yet",
-        UnreachableReason.NotInDirectory => "no longer in the directory",
-        _ => "cannot be reached",
-    };
+    private string Problem => Unreachable.Short(AsChosen);
 
     [ObservableProperty] private bool _isSelected = true;
 
     partial void OnIsSelectedChanged(bool value) => _pick(Id, value);
-
-    private static readonly string[] Months =
-        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 }
 
 public sealed partial class SendViewModel(AppServices services, ISettingsStore store, bool? isMac = null)
@@ -281,7 +269,7 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
     public IReadOnlyList<Core.Domain.SendVia> SendViaOptions => Core.Domain.SendVia.All;
 
     public IReadOnlyList<string> MonthOptions { get; } =
-        [AnyMonth, "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        [AnyMonth, .. Core.Domain.Birthday.MonthNames];
 
     public async Task LoadAsync()
     {

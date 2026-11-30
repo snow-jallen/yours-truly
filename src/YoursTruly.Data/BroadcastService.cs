@@ -300,12 +300,5 @@ public sealed class BroadcastService(
         _ => $"sending by {channel.ToWire()}",
     };
 
-    private static string Explain(UnreachableReason reason) => reason switch
-    {
-        UnreachableReason.NoChannelChosen => "Nobody has chosen how to contact this person yet.",
-        UnreachableReason.MissingAddress => "There is no address or number for the channel they prefer.",
-        UnreachableReason.ChannelNotSupported => "Yours Truly cannot send on the channel they prefer yet.",
-        UnreachableReason.NotInDirectory => "This person is no longer in the directory.",
-        _ => "This person could not be reached.",
-    };
+    private static string Explain(UnreachableReason reason) => Unreachable.Sentence(reason);
 }

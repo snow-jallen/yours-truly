@@ -40,8 +40,7 @@ public sealed partial class PersonRow : ObservableObject
     public string GroupLine { get; }
     public bool HasGroups => GroupLine.Length > 0;
 
-    public string Birthday => Person.BirthMonth is int m && Person.BirthDay is int d
-        ? $"{d} {Months[m - 1]}" : "—";
+    public string Birthday => Core.Domain.Birthday.Short(Person.BirthMonth, Person.BirthDay);
 
     /// <summary>Every channel this person has asked for. Several may be on at once, and
     /// each one ticked is a message that will actually go out.</summary>
@@ -70,9 +69,6 @@ public sealed partial class PersonRow : ObservableObject
         Channels = Channels.Toggle(channel);
         await _choose(Id, Channels);
     }
-
-    private static readonly string[] Months =
-        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 }
 
 /// <summary>One group in the person editor, ticked when this person is in it.</summary>
