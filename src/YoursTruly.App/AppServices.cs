@@ -36,6 +36,11 @@ public sealed class AppServices
     /// set aside by it, and every later read finds a fresh one with nothing to report.</summary>
     public string? SettingsProblem { get; private init; }
 
+    /// <summary>The last import, while it can still be taken back: set when one lands,
+    /// offered on the People screen, and cleared once it is undone or another list is
+    /// opened. Null after an import into a brand-new list, which had nothing to go back to.</summary>
+    public ViewModels.ImportUndo? LastImport { get; set; }
+
     /// <summary>Where the copy of the open list went when opening it meant upgrading it
     /// from an older version of the app. Null when it did not need upgrading.</summary>
     public string? UpgradeBackup { get; private set; }

@@ -340,6 +340,7 @@ public sealed partial class PeopleViewModel(AppServices services, Func<Task>? im
         var keep = GroupChoice.Find(options, Group);
         GroupOptions = options;
         Group = keep;
+        RefreshUndoOffer();
         HasAges = _all.Any(p => p.Age is not null);
         HasBirthdays = _all.Any(p => p.BirthMonth is not null && p.BirthDay is not null);
         Loaded = true;
@@ -395,6 +396,52 @@ public sealed partial class PeopleViewModel(AppServices services, Func<Task>? im
             : hidden == 1
                 ? "1 person no longer listed is hidden."
                 : $"{hidden} people no longer listed are hidden.";
+    }
+
+    // --- taking an import back ----------------------------------------------------------
+
+    /// <summary>"Undo this import", offered after an import into this list until it is
+    /// used or another list is opened. It restores the copy taken just before.</summary>
+    [ObservableProperty] private string _undoImportLine = "";
+    [ObservableProperty] private bool _confirmingUndoImport;
+
+    public bool CanUndoImport => UndoImportLine.Length > 0;
+
+    partial void OnUndoImportLineChanged(string value) => OnPropertyChanged(nameof(CanUndoImport));
+
+    private void RefreshUndoOffer()
+    {
+        UndoImportLine = services.LastImport is { } last
+                         && string.Equals(last.ListPath, services.DatabasePath, StringComparison.Ordinal)
+                         && File.Exists(last.BackupPath)
+            ? $"Just imported {last.FileName}."
+            : "";
+        if (!CanUndoImport) ConfirmingUndoImport = false;
+    }
+
+    [RelayCommand] private void StartUndoImport() => ConfirmingUndoImport = true;
+    [RelayCommand] private void KeepImport() => ConfirmingUndoImport = false;
+
+    [RelayCommand]
+    private async Task UndoImportAsync()
+    {
+        if (services.LastImport is not { } last) return;
+        ConfirmingUndoImport = false;
+        try
+        {
+            await Task.Run(() => AppDatabase.RestoreFrom(last.BackupPath, last.ListPath));
+        }
+        catch (Exception e)
+        {
+            Log.Failure("import.undo", e);
+            Problem = $"The import could not be undone, so the list is as the import left it. The copy from before it is still at {last.BackupPath}.";
+            return;
+        }
+
+        Log.Record("import.undo");
+        services.LastImport = null;
+        await LoadAsync();
+        EditStatus = $"Undone. {last.ListName} is back exactly as it was before you imported {last.FileName}.";
     }
 
     /// <summary>Somebody no file carries — a spouse, a visitor, anybody the list has
