@@ -209,11 +209,15 @@ public interface IFilePicker
 /// <summary>Choosing a directory file: an existing one, or somewhere to make a new one.</summary>
 public interface IDatabasePicker
 {
+    /// <summary>What a new list is offered as when there is nothing better to name it
+    /// after: a plain name the user would choose themselves, not a file-system one.</summary>
+    const string PlainName = "My list.db";
+
     Task<string?> PickExistingAsync();
     Task<string?> PickNewAsync();
 
     /// <summary>The same, offering a name to start from — the imported file's, say, so
-    /// "spring-roster.pdf" becomes "spring-roster.db" rather than "new-list.db".</summary>
+    /// "spring-roster.pdf" becomes "spring-roster.db" rather than "My list.db".</summary>
     Task<string?> PickNewAsync(string suggestedName) => PickNewAsync();
 }
 
