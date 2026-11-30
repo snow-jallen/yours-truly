@@ -36,7 +36,7 @@ public sealed class AudienceTests
         var people = new[]
         {
             Person("Ashby", "Miriam", email: "m.ashby@example.com"),
-            Person("Quilley", "Barnaby", email: "barnaby@elsewhere.org"),
+            Person("Quilley", "Barnaby", email: "barnaby@elsewhere.example"),
         };
         Assert.Equal(["Ashby"], Names(Audience.Select(people, new AudienceFilter { Search = "miriam" })));
         Assert.Equal(["Quilley"], Names(Audience.Select(people, new AudienceFilter { Search = "elsewhere" })));
