@@ -114,7 +114,7 @@ public sealed class ScreenFlowTests : IDisposable
         Headless(() =>
         {
             Assert.Equal("spring-roster.db", ImportViewModel.SuggestedListName("spring-roster.pdf"));
-            Assert.Equal("new-list.db", ImportViewModel.SuggestedListName(""));
+            Assert.Equal("My list.db", ImportViewModel.SuggestedListName(""));
             return Task.CompletedTask;
         });
 

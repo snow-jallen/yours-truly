@@ -131,11 +131,11 @@ public sealed partial class ImportViewModel : ObservableObject
         OnPropertyChanged(nameof(HasNoTargets));
 
     /// <summary>"spring-roster.pdf" suggests "spring-roster.db" — the file is named after
-    /// what it holds, rather than "new-list.db".</summary>
+    /// what it holds, rather than "My list.db".</summary>
     public static string SuggestedListName(string importedFile)
     {
         var stem = Path.GetFileNameWithoutExtension(importedFile).Trim();
-        return (stem.Length == 0 ? "new-list" : stem) + ".db";
+        return stem.Length == 0 ? IDatabasePicker.PlainName : stem + ".db";
     }
 
     /// <summary>Starts a list somewhere the user chooses. Nothing is written until they
@@ -144,7 +144,7 @@ public sealed partial class ImportViewModel : ObservableObject
     private async Task NewListAsync()
     {
         if (_picker is not IDatabasePicker databases) return;
-        var suggested = SuggestedListName(FileName.Length > 0 ? FileName : "new-list");
+        var suggested = SuggestedListName(FileName);
         if (await databases.PickNewAsync(suggested) is not { } path) return;
         Aim(path);
     }

@@ -127,7 +127,7 @@ public partial class MainWindow : Window, IFilePicker, IClipboardWriter, IDataba
         return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
 
-    public Task<string?> PickNewAsync() => PickNewAsync("new-list.db");
+    public Task<string?> PickNewAsync() => PickNewAsync(IDatabasePicker.PlainName);
 
     public async Task<string?> PickNewAsync(string suggestedName)
     {
