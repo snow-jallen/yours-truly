@@ -579,5 +579,10 @@ public sealed class ScreenFailedViewModel(string message)
     public const string Plain =
         "Something went wrong while opening it. If it keeps happening, copy the log from Setup and send it to whoever helps you.";
 
+    /// <summary>The same, for something nothing caught part-way through whatever the
+    /// user was doing.</summary>
+    public const string Unfinished =
+        "Something went wrong, and what you were doing may not have finished. If it keeps happening, copy the log from Setup and send it to whoever helps you.";
+
     public string Message { get; } = message;
 }

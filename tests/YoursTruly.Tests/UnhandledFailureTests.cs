@@ -32,7 +32,10 @@ public sealed class UnhandledFailureTests : IDisposable
             }
 
             var shown = Assert.IsType<ScreenFailedViewModel>(model.Current);
-            Assert.Contains("The kettle is on fire.", shown.Message, StringComparison.Ordinal);
+            // The exception's own words are for the log; on screen they would be a
+            // library talking, and can quote an address back.
+            Assert.DoesNotContain("kettle", shown.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("copy the log from Setup", shown.Message, StringComparison.Ordinal);
             Assert.StartsWith("Something went wrong", shown.Message, StringComparison.Ordinal);
             window.Close();
             return 0;
