@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 namespace YoursTruly.Core.Import;
 
 /// <summary>Where each column of a table starts, in PDF points, read from the file's
@@ -8,12 +6,11 @@ namespace YoursTruly.Core.Import;
 ///
 /// Columns arrive left to right. A layout whose positions do not run strictly left to
 /// right is rejected: it means a heading was matched somewhere it does not belong.</summary>
-public sealed partial class ColumnLayout
+public sealed class ColumnLayout
 {
     /// <summary>Cells are left-aligned on these x positions, but a glyph can start a
-    /// fraction of a point to the left of its column. Without this slack the opening
-    /// bracket of "(435) 555-0100" lands in the column before the phone.</summary>
-    private const double Slack = 1.5;
+    /// fraction of a point to the left of its column.</summary>
+    private const double Slack = Measures.CellSlack;
 
     private readonly IReadOnlyList<double> _x;
 
@@ -66,16 +63,12 @@ public sealed partial class ColumnLayout
     {
         if (parts.Count <= 1) return parts.Count == 0 ? "" : parts[0];
 
+        // Two addresses on two lines are two addresses: the joined value would carry
+        // two @s, which no single address does.
         var tight = string.Concat(parts);
-        if (EmailShaped().IsMatch(tight)) return tight;
-        if (PhoneShaped().IsMatch(tight) && !parts.Any(p => p.Any(char.IsLetter))) return tight;
+        if (ContactPatterns.IsEmail(tight)) return tight;
+        if (ContactPatterns.IsPhoneShaped(tight) && !parts.Any(p => p.Any(char.IsLetter))) return tight;
 
         return string.Join(' ', parts);
     }
-
-    [GeneratedRegex(@"^\S+@\S+\.\S+$")]
-    private static partial Regex EmailShaped();
-
-    [GeneratedRegex(@"^[-+()\d. ]{7,20}$")]
-    private static partial Regex PhoneShaped();
 }
