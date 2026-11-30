@@ -18,6 +18,9 @@ public sealed class ColumnLayout
 
     public int Count => _x.Count;
 
+    /// <summary>Where each column starts, left to right.</summary>
+    public IReadOnlyList<double> Positions => _x;
+
     /// <summary>Where the first column starts. Everything in the table is at or right
     /// of it, so anything printed to the left belongs to the page.</summary>
     public double Left => _x[0];

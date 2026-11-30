@@ -16,7 +16,7 @@ namespace YoursTruly.Core.Import;
 /// Why this takes geometry at all: a PDF of a table contains no rules, no cell
 /// boundaries and no reading order that matches the table. Pulling the text out
 /// linearly interleaves the columns into nonsense. See docs/architecture.md.</summary>
-public static partial class ContactSheetReader
+public static class ContactSheetReader
 {
     public static ContactSheet Read(string path)
     {
@@ -75,31 +75,66 @@ public static partial class ContactSheetReader
         }
         if (first is null) return null;
 
-        var rows = new List<SheetRow>();
+        // Every page's body, under whichever heading it falls. A page after the first
+        // with no heading of its own is a continuation and keeps every line; one with
+        // its own heading starts below it.
+        var bodies = new List<(int Page, HeadingRow Heading, List<TextLine> Lines)>();
         for (var i = firstPage; i < pages.Count; i++)
         {
-            // A page after the first with no heading of its own is a continuation and
-            // keeps every line; one with its own heading starts below it.
             var own = i == firstPage ? first : HeadingOn(pages[i], rowBreak);
-            var heading = own ?? first;
             var floor = own is null ? double.PositiveInfinity : own.Baseline;
+            bodies.Add((i + 1, own ?? first, [.. pages[i].Where(l => l.Baseline < floor && !IsFooterText(l))]));
+        }
 
-            var body = pages[i]
-                .Where(l => l.Baseline < floor)
-                .Where(l => !IsFurniture(l, heading))
-                .ToList();
+        // Where the columns really start is read off the cells rather than the
+        // headings, which may be centred over them. Done before anything is judged to
+        // be furniture, because furniture is judged by the table's left edge.
+        var fitted = new Dictionary<HeadingRow, HeadingRow>(ReferenceEqualityComparer.Instance);
+        foreach (var (_, heading, _) in bodies)
+        {
+            if (fitted.ContainsKey(heading)) continue;
+            var alike = bodies.Where(b => SameColumns(b.Heading, heading)).ToList();
+            var rowCount = alike.Sum(b => PdfTableReader.GroupIntoRows(b.Lines, rowBreak).Count);
+            fitted[heading] = Headings.FitToBody(heading, [.. alike.SelectMany(b => b.Lines)], rowCount);
+        }
 
-            foreach (var group in PdfTableReader.GroupIntoRows(body, rowBreak))
+        var pieces = new List<Piece>();
+        foreach (var (page, original, lines) in bodies)
+        {
+            var heading = fitted[original];
+            var body = lines.Where(l => !IsFurniture(l, heading)).ToList();
+            var groups = PdfTableReader.GroupIntoRows(body, rowBreak);
+            for (var g = 0; g < groups.Count; g++)
             {
+                var group = groups[g];
                 var cells = Enumerable.Range(0, heading.Layout.Count)
                     .Select(c => heading.Layout.Cell(group, c))
                     .ToList();
-                var row = new SheetRow(cells, i + 1);
-                if (!row.IsEmpty && row.Text.Any(char.IsLetterOrDigit)) rows.Add(row);
+                var row = new SheetRow(cells, page);
+                if (row.IsEmpty || !row.Text.Any(char.IsLetterOrDigit)) continue;
+
+                // A page number on a line of its own, at the top or the bottom of the
+                // page, is the page's and not the nearest person's — appended to them
+                // it breaks their phone number.
+                if ((g == 0 || g == groups.Count - 1) && PageMark.IsMatch(ContactPatterns.Clip(row.Text)))
+                    continue;
+
+                pieces.Add(new Piece(row, group[0].Baseline, group[^1].Baseline));
             }
         }
 
-        return new ContactSheet(first.Headings, Stitch(rows, NameColumn(first.Headings)), pageCount, fileName, sha);
+        var rows = Stitch(pieces);
+
+        // A reader must be able to fail. A heading row with nothing under it — or with
+        // rows that mostly carry neither a name nor a way of reaching anybody — is not
+        // a table of people, whatever its headings say. The readers below get their
+        // turn, rather than an empty import that would mark the whole list as gone.
+        if (rows.Count == 0) return null;
+        var plausible = rows.Count(r =>
+            r.Cells.Any(CarriesContact) || r.Cells.Any(c => PersonName.LeadingName(c) is not null));
+        if (plausible * 2 < rows.Count) return null;
+
+        return new ContactSheet(first.Headings, rows, pageCount, fileName, sha);
     }
 
     private static HeadingRow? HeadingOn(IReadOnlyList<TextLine> lines, double rowBreak)
@@ -109,6 +144,18 @@ public static partial class ContactSheetReader
                 return heading;
         return null;
     }
+
+    private static bool SameColumns(HeadingRow a, HeadingRow b) =>
+        ReferenceEquals(a, b)
+        || (a.Layout.Count == b.Layout.Count
+            && a.Layout.Positions.Zip(b.Layout.Positions)
+                .All(p => Math.Abs(p.First - p.Second) <= Measures.CellSlack));
+
+    /// <summary>A value that is a way of reaching somebody: an address, or a number —
+    /// including the seven-digit local numbers some reports print.</summary>
+    private static bool CarriesContact(string cell) =>
+        ContactPatterns.HasEmail(cell) || ContactPatterns.HasPhone(cell)
+        || (cell.Count(char.IsDigit) >= 7 && ContactPatterns.IsPhoneShaped(cell));
 
     /// <summary>A line belonging to the page rather than to a person.
     ///
@@ -122,7 +169,11 @@ public static partial class ContactSheetReader
     /// column edge. Something that stops short of the edge is a column of its own with
     /// no heading — one export prints a <c>*</c> beside every name — and taking that for
     /// a footer threw away 416 people of 424. Its contents fall outside every column,
-    /// so keeping the line costs nothing.</summary>
+    /// so keeping the line costs nothing.
+    ///
+    /// The edge is the one the cells start on (<see cref="Headings.FitToBody"/>), not
+    /// where the heading starts: over a centred heading every body line starts left of
+    /// the heading, and judging by the heading threw the whole table away.</summary>
     private static bool IsFurniture(TextLine line, HeadingRow heading)
     {
         var words = line.Words();
@@ -131,65 +182,139 @@ public static partial class ContactSheetReader
         var edge = heading.Layout.Left - Measures.CellSlack;
         if (words[0].X < edge)
         {
-            var gap = Math.Max(1.0, line.TextSize) * PhraseSpace;
+            var gap = Math.Max(1.0, line.TextSize) * Measures.PhraseSpace;
             if (line.Runs(gap).Any(r => r.X < edge && r.End >= edge)) return true;
         }
 
-        var text = ContactPatterns.Clip(line.Text);
-        return PageNumber().IsMatch(text) || RowCount().IsMatch(text) || BareLink().IsMatch(text);
+        return IsFooterText(line);
     }
 
-    /// <summary>Words closer than this fraction of the text size are one phrase, so a
-    /// footer's "14 Oct 2026" is judged as a whole and not word by word.</summary>
-    private const double PhraseSpace = Measures.PhraseSpace;
-
-    private static readonly Regex PageNumberPattern =
-        new(@"^page\s+\d+(\s+of\s+\d+)?$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
-    private static Regex PageNumber() => PageNumberPattern;
-
-    private static readonly Regex RowCountPattern =
-        new(@"^(count|total|records|rows)\s*:?\s*\d+$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
-    private static Regex RowCount() => RowCountPattern;
-
-    private static readonly Regex BareLinkPattern =
-        new(@"^\S*://\S*$|^www\.\S+$", RegexOptions.NonBacktracking);
-    private static Regex BareLink() => BareLinkPattern;
-
-    /// <summary>Re-joins a person split across two row groups. A long name can push a
-    /// row's wrapped lines far enough apart to read as a break, leaving a fragment
-    /// behind that belongs to the row above it.
-    ///
-    /// A fragment is a row with nothing in the first column. Where the file writes
-    /// names "Ashgrove, Adelaide" — which is checked rather than assumed, because half
-    /// the files in the world write "Adelaide Ashgrove" — a first column with no comma
-    /// in it is a fragment too.</summary>
-    private static IReadOnlyList<SheetRow> Stitch(IReadOnlyList<SheetRow> rows, int nameColumn)
+    /// <summary>A line that says something about the page or the report rather than
+    /// about anybody — "Page 2 of 9", "Count: 427", a bare link — wherever it starts.</summary>
+    private static bool IsFooterText(TextLine line)
     {
-        var commaStyle = CommaNames(rows, nameColumn);
-        var stitched = new List<SheetRow>();
-
-        foreach (var row in rows)
-        {
-            var name = row.Cell(nameColumn);
-            var fragment = name.Length == 0
-                        || (commaStyle && !name.Contains(',', StringComparison.Ordinal));
-
-            if (fragment && stitched.Count > 0)
-            {
-                var previous = stitched[^1];
-                stitched[^1] = previous with
-                {
-                    Cells = [.. previous.Cells.Select((c, i) => Merge(c, row.Cell(i)))],
-                };
-                continue;
-            }
-            stitched.Add(row);
-        }
-
-        return commaStyle
-            ? [.. stitched.Where(r => r.Cell(nameColumn).Contains(',', StringComparison.Ordinal))]
-            : [.. stitched.Where(r => r.Cell(nameColumn).Length > 0)];
+        var text = ContactPatterns.Clip(line.Text);
+        return PageNumber.IsMatch(text) || RowCount.IsMatch(text) || BareLink.IsMatch(text);
     }
+
+    private static readonly Regex PageNumber =
+        new(@"^page\s+\d+(\s+of\s+\d+)?$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    private static readonly Regex RowCount =
+        new(@"^(count|total|records|rows)\s*:?\s*\d+$", RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    private static readonly Regex BareLink =
+        new(@"^\S*://\S*$|^www\.\S+$", RegexOptions.NonBacktracking);
+
+    /// <summary>A page number printed bare: "3", "- 3 -", "3 / 9", "3 of 9". Only
+    /// believed of a row group at the very top or bottom of a page — a lone number in
+    /// the middle of a table is somebody's age.</summary>
+    private static readonly Regex PageMark = new(
+        @"^(page\s+)?(-\s*)?\d{1,4}(\s*-)?(\s*(/|of)\s*\d{1,4})?$",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    // --- putting split rows back together ---------------------------------------------
+
+    /// <summary>One row group as read, with where it sat on its page, before deciding
+    /// whether it is a person or a piece of the one above or below it.</summary>
+    private sealed record Piece(SheetRow Row, double Top, double Bottom)
+    {
+        public bool HasContact => Row.Cells.Any(CarriesContact);
+    }
+
+    /// <summary>How much closer than the usual gap between rows a piece has to sit to
+    /// its neighbour to be taken as part of it.</summary>
+    private const double Closer = 0.8;
+
+    /// <summary>Re-joins a person split across two row groups. A long cell can push a
+    /// row's wrapped lines far enough apart to read as a break, leaving a piece behind
+    /// that belongs to the row above it — or, when the break falls above the middle of
+    /// the row, to the row below.
+    ///
+    /// This used to stitch any row whose name cell was empty, or lacked a comma in a
+    /// surname-first file, into the row above, wherever it sat. That merged real
+    /// people — "Cher" in a file of "Surname, Given"s; somebody with an address and no
+    /// name, who should be counted as unnamed rather than quietly appended to a
+    /// neighbour; the page number under the last row — and it hung on which column the
+    /// headings suggested was the name, before the user had said.
+    ///
+    /// A piece is now joined to a neighbour only when all three hold: it carries no
+    /// address or number of its own, since a way of reaching somebody is somebody; it
+    /// sits clearly closer to that neighbour than rows on this file usually sit to each
+    /// other; and none of its text lands in a column where the neighbour already holds a
+    /// whole address or number. Which column is the name does not come into it.</summary>
+    private static IReadOnlyList<SheetRow> Stitch(IReadOnlyList<Piece> pieces)
+    {
+        var typical = Measures.Median(
+            pieces.Zip(pieces.Skip(1))
+                .Where(p => p.First.Row.Page == p.Second.Row.Page)
+                .Select(p => p.First.Bottom - p.Second.Top),
+            double.PositiveInfinity);
+        var close = typical * Closer;
+
+        static double Gap(Piece upper, Piece lower) =>
+            upper.Row.Page == lower.Row.Page ? upper.Bottom - lower.Top : double.PositiveInfinity;
+
+        var stitched = new List<Piece>();
+        Piece? carried = null;
+        for (var i = 0; i < pieces.Count; i++)
+        {
+            var piece = pieces[i];
+            if (carried is not null)
+            {
+                piece = Join(carried, piece);
+                carried = null;
+            }
+
+            if (!piece.HasContact)
+            {
+                var above = stitched.Count > 0 ? stitched[^1] : null;
+                var below = i + 1 < pieces.Count ? pieces[i + 1] : null;
+                var up = above is null ? double.PositiveInfinity : Gap(above, piece);
+                var down = below is null ? double.PositiveInfinity : Gap(piece, below);
+
+                if (above is not null && up < close && up <= down && !Conflicts(piece, above))
+                {
+                    stitched[^1] = Join(above, piece);
+                    continue;
+                }
+                if (below is not null && down < close && !Conflicts(piece, below))
+                {
+                    carried = piece;
+                    continue;
+                }
+            }
+            stitched.Add(piece);
+        }
+        if (carried is not null) stitched.Add(carried);
+
+        return [.. stitched.Select(p => p.Row)];
+    }
+
+    /// <summary>True when the piece has text in a column where the row it would join
+    /// already holds a whole address or number, which nothing continues.</summary>
+    private static bool Conflicts(Piece piece, Piece into)
+    {
+        for (var i = 0; i < piece.Row.Cells.Count; i++)
+        {
+            if (piece.Row.Cells[i].Length == 0) continue;
+            var there = into.Row.Cell(i);
+            if (ContactPatterns.IsEmail(there) || ContactPatterns.HasPhone(there)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Two pieces as one row, the upper one's text first.</summary>
+    private static Piece Join(Piece upper, Piece lower) => new(
+        upper.Row with
+        {
+            Cells = [.. Enumerable.Range(0, Math.Max(upper.Row.Cells.Count, lower.Row.Cells.Count))
+                .Select(i => Merge(upper.Row.Cell(i), lower.Row.Cell(i)))],
+        },
+        upper.Top, lower.Bottom);
+
+    private static string Merge(string a, string b) =>
+        a.Length == 0 ? b : b.Length == 0 ? a : $"{a} {b}";
 
     /// <summary>True when this file writes names surname-first. Decided from the file
     /// rather than assumed, and only when there is enough of it to decide from.</summary>
@@ -199,19 +324,6 @@ public static partial class ContactSheetReader
         if (named.Count == 0) return false;
         return named.Count(n => n.Contains(',', StringComparison.Ordinal)) * 5 >= named.Count * 3;
     }
-
-    /// <summary>Which column holds the name, as far as the headings can say. Stitching
-    /// has to know before the user has said anything, because a row that wrapped is
-    /// only recognisable by its name cell being empty.</summary>
-    private static int NameColumn(IReadOnlyList<string> headings)
-    {
-        for (var i = 0; i < headings.Count; i++)
-            if (FieldGuess.For(headings[i]) is ImportField.Name or ImportField.LastName) return i;
-        return 0;
-    }
-
-    private static string Merge(string a, string b) =>
-        a.Length == 0 ? b : b.Length == 0 ? a : $"{a} {b}";
 
     // --- a printed directory rather than a table --------------------------------------
 
@@ -249,5 +361,4 @@ public static partial class ContactSheetReader
                 Shape = SheetShape.Records,
             };
     }
-
 }
