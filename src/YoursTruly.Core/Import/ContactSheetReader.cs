@@ -47,6 +47,15 @@ public static class ContactSheetReader
         var bytes = Load(stream, fileName, cancellation);
         var sha = Convert.ToHexStringLower(SHA256.HashData(bytes.AsSpan()));
 
+        // A spreadsheet already knows its rows and columns; only a PDF needs the
+        // geometry below.
+        if (SpreadsheetReader.Claims(bytes.AsSpan(), fileName))
+            return SpreadsheetReader.Read(bytes, fileName, sha, cancellation);
+        if (Path.GetExtension(fileName).Equals(".xls", StringComparison.OrdinalIgnoreCase))
+            throw new ImportException(
+                $"'{fileName}' is in the old Excel format, which Yours Truly cannot read. Open it in " +
+                "Excel or Google Sheets and save it as .xlsx or as CSV, then import that.");
+
         using var document = Open(bytes, fileName);
         var pageCount = document.NumberOfPages;
         if (pageCount > MostPages)
@@ -192,12 +201,17 @@ public static class ContactSheetReader
         // rows that mostly carry neither a name nor a way of reaching anybody — is not
         // a table of people, whatever its headings say. The readers below get their
         // turn, rather than an empty import that would mark the whole list as gone.
-        if (rows.Count == 0) return null;
+        return LooksLikePeople(rows) ? new ContactSheet(first.Headings, rows, pageCount, fileName, sha) : null;
+    }
+
+    /// <summary>True when there are rows and at least half of them carry a name or a
+    /// way of reaching somebody.</summary>
+    internal static bool LooksLikePeople(IReadOnlyList<SheetRow> rows)
+    {
+        if (rows.Count == 0) return false;
         var plausible = rows.Count(r =>
             r.Cells.Any(CarriesContact) || r.Cells.Any(c => PersonName.LeadingName(c) is not null));
-        if (plausible * 2 < rows.Count) return null;
-
-        return new ContactSheet(first.Headings, rows, pageCount, fileName, sha);
+        return plausible * 2 >= rows.Count;
     }
 
     private static HeadingRow? HeadingOn(IReadOnlyList<TextLine> lines, double rowBreak)
