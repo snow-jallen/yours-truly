@@ -84,13 +84,18 @@ public sealed partial class SendRow : ObservableObject
     public string Note => Person.Notes ?? "";
     public bool HasNote => Person.HasNote;
 
+    // What a screen reader says for each chip: which channel, for whom.
+    public string EmailLabel => $"Email {Person.FullName}";
+    public string TextLabel => $"Text {Person.FullName}";
+    public string CallLabel => $"Phone call {Person.FullName}";
+
     private string Problem => AsChosen.Reachability.Reason switch
     {
         UnreachableReason.NoChannelChosen => "no channel chosen",
         UnreachableReason.MissingAddress => Channels.Has(Channel.Email) && !Channels.Has(Channel.Text)
             ? "no email address" : "no phone number",
         UnreachableReason.ChannelNotSupported => "channel not supported yet",
-        UnreachableReason.NotInDirectory => "no longer in the directory",
+        UnreachableReason.NotInDirectory => "no longer listed",
         _ => "cannot be reached",
     };
 
@@ -538,7 +543,7 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
     private async Task SaveGroupAsync()
     {
         var name = GroupName.Clean(NewGroupName);
-        if (name is null) { GroupStatus = "Give the group a name first, such as “Activities committee”."; return; }
+        if (name is null) { GroupStatus = "Give the group a name first, such as “Coaches”."; return; }
 
         var ticked = Rows.Where(r => r.IsSelected).Select(r => r.Id).ToList();
         if (ticked.Count == 0) { GroupStatus = "Tick the people who belong in it first."; return; }
@@ -624,8 +629,8 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
             Groups = TickedGroups.Select(g => g.Id).ToHashSet(),
             Channel = channel,
             BirthdayMonth = month > 0 ? month : null,
-            MinAge = int.TryParse(MinAge, out var min) ? min : null,
-            MaxAge = int.TryParse(MaxAge, out var max) ? max : null,
+            MinAge = int.TryParse(MinAge.Trim(), out var min) ? min : null,
+            MaxAge = int.TryParse(MaxAge.Trim(), out var max) ? max : null,
         };
     }
 
@@ -633,6 +638,7 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
     {
         if (!Loaded) return;
 
+        RefreshColumns();
         var matching = Audience.Select(_all, Filter(), _sort);
         Rows.Clear();
         foreach (var person in matching)
