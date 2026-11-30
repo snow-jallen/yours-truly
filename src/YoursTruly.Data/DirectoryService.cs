@@ -261,14 +261,52 @@ public sealed class DirectoryService(AppDbContext db)
 
         // The file's own value is the one in use again, as it was before anything was typed.
         var imported = kind == ContactKind.Email ? person.ImportedEmail : person.ImportedPhone;
-        var fromFile = person.ContactPoints.FirstOrDefault(c =>
-            c.Kind == kind && c.Source == ContactSource.Imported
-            && string.Equals(c.Value, imported, StringComparison.OrdinalIgnoreCase));
-        if (fromFile is not null) fromFile.IsPreferred = true;
+        if (!string.IsNullOrWhiteSpace(imported))
+        {
+            var fromFile = person.ContactPoints.FirstOrDefault(c =>
+                c.Kind == kind && c.Source == ContactSource.Imported
+                && string.Equals(c.Value, imported, StringComparison.OrdinalIgnoreCase));
+
+            // A file that printed exactly what had been typed only marked the typed one
+            // as seen, and made no imported copy of it. Taking the typed one away would
+            // then leave nothing, though the file still says it — so the file's value
+            // is put back as its own. The typed point is how the import matched it, so
+            // it knows the number in full even where the file left off the area code.
+            if (fromFile is null)
+            {
+                var seen = typed.Where(c => c.LastSeenInImportOn is not null)
+                    .OrderByDescending(c => c.LastSeenInImportOn)
+                    .FirstOrDefault();
+                var (normalized, assumed) = seen is not null
+                    ? (seen.Normalized, seen.AreaCodeAssumed)
+                    : kind == ContactKind.Email
+                        ? (imported.Trim().ToLowerInvariant(), false)
+                        : FromPrinted(imported);
+                fromFile = new ContactPoint
+                {
+                    PersonId = person.Id,
+                    Kind = kind,
+                    Source = ContactSource.Imported,
+                    Value = imported,
+                    Normalized = normalized,
+                    AreaCodeAssumed = assumed,
+                    AddedOn = seen?.LastSeenInImportOn ?? person.LastSeenOn,
+                    LastSeenInImportOn = seen?.LastSeenInImportOn,
+                };
+                person.ContactPoints.Add(fromFile);
+            }
+            fromFile.IsPreferred = true;
+        }
 
         person.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(cancellation);
         return typed.Count;
+
+        static (string? E164, bool Assumed) FromPrinted(string printed)
+        {
+            var (_, e164, assumed) = Normalizer.ParsePhone(printed);
+            return (e164, assumed);
+        }
     }
 
     /// <summary>Corrects the name of somebody added by hand. Only them: an imported name

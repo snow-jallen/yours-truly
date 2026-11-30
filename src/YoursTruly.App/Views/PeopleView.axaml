@@ -40,7 +40,7 @@
           </Grid>
           <StackPanel Spacing="8" IsVisible="{Binding ConfirmingUndoImport}">
             <TextBlock Classes="para" Foreground="{DynamicResource Ink}"
-                       Text="This puts the list back exactly as it was before this import, from the copy taken just before it. Anything changed since — a channel ticked, somebody edited — goes back too."/>
+                       Text="This puts the list back exactly as it was before this import, from the copy taken just before it. Everything done to the list since the import is lost — a channel ticked, a note, somebody edited or added by hand all go back to how they were."/>
             <StackPanel Orientation="Horizontal" Spacing="8">
               <Button Classes="danger" Content="Yes, undo the import" Command="{Binding UndoImportCommand}"/>
               <Button Content="No, keep it" Command="{Binding KeepImportCommand}"

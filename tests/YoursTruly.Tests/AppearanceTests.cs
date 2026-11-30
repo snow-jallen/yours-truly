@@ -188,6 +188,61 @@ public sealed class AppearanceTests : IDisposable
         Assert.False(File.Exists(store.Path));
     }
 
+    /// <summary>Renaming the open list writes down that name, not this screen's whole
+    /// idea of which lists there are — which may be older than the file's.</summary>
+    [Fact]
+    public void Renaming_the_list_keeps_lists_added_since_the_screen_was_built()
+    {
+        var store = new SettingsStore(In("settings.json"));
+        var setup = Setup(store);
+        store.Save(store.Load() with { Lists = [.. store.Load().Lists, new SavedList("Neighbours", In("neighbours.db"))] });
+
+        setup.ListName = "Primary class";
+
+        var lists = store.Load().Lists;
+        Assert.Contains(lists, l => l.Name == "Neighbours");
+        Assert.Contains(lists, l => l.Name == "Primary class" && l.Path == In("contacts.db"));
+    }
+
+    /// <summary>The screens are rebuilt when another list is opened. A change typed on
+    /// the old Setup just before must not land afterwards, over what the new one wrote.</summary>
+    [Fact]
+    public async Task A_replaced_setup_screen_writes_nothing_down_afterwards()
+    {
+        var store = new SettingsStore(In("settings.json"));
+        var setup = new SetupViewModel(AppServices.Start(In("contacts.db"), store.Path), store, isMac: true,
+            applyAppearance: _ => { }, relayAgent: new NoRelayAgent(), applyTextSize: _ => { })
+        {
+            AutosaveDelay = TimeSpan.FromMilliseconds(50),
+        };
+
+        setup.Signature = "Typed on the old screen";
+        setup.Retire();
+        store.Save(store.Load() with { Signature = "Written since" });
+        await Task.Delay(300);
+
+        Assert.Equal("Written since", store.Load().Signature);
+    }
+
+    /// <summary>Remembering the open list is a convenience. A settings file that cannot
+    /// be written just now must not stop the screen — or the app — opening.</summary>
+    [Fact]
+    public void A_settings_file_that_cannot_be_written_does_not_stop_setup_opening()
+    {
+        var setup = new SetupViewModel(AppServices.Start(In("contacts.db"), In("settings.json")), new Unwritable(),
+            isMac: true, applyAppearance: _ => { }, relayAgent: new NoRelayAgent(), applyTextSize: _ => { });
+
+        Assert.Contains(setup.Lists, l => l.Path == In("contacts.db"));
+    }
+
+    private sealed class Unwritable : ISettingsStore
+    {
+        public string Path => "settings.json";
+        public AppSettings Load() => new();
+        public void Save(AppSettings settings) =>
+            throw new SettingsUnreadableException("The settings could not be read just now.");
+    }
+
     private sealed class PretendLoginItem : IRelayAgent
     {
         public bool IsSupported => true;

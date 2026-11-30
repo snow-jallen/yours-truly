@@ -323,6 +323,7 @@ public sealed partial class PeopleViewModel(AppServices services, Func<Task>? im
     {
         OnPropertyChanged(nameof(CanImportNow));
         OnPropertyChanged(nameof(ImportHint));
+        RefreshUndoOffer();
     }
 
     [RelayCommand]
@@ -401,7 +402,8 @@ public sealed partial class PeopleViewModel(AppServices services, Func<Task>? im
     // --- taking an import back ----------------------------------------------------------
 
     /// <summary>"Undo this import", offered after an import into this list until it is
-    /// used or another list is opened. It restores the copy taken just before.</summary>
+    /// used, another list is opened or something is sent. It restores the copy taken
+    /// just before. Never while a send runs: the send is writing to the list.</summary>
     [ObservableProperty] private string _undoImportLine = "";
     [ObservableProperty] private bool _confirmingUndoImport;
 
@@ -411,7 +413,8 @@ public sealed partial class PeopleViewModel(AppServices services, Func<Task>? im
 
     private void RefreshUndoOffer()
     {
-        UndoImportLine = services.LastImport is { } last
+        UndoImportLine = !Sending
+                         && services.LastImport is { } last
                          && string.Equals(last.ListPath, services.DatabasePath, StringComparison.Ordinal)
                          && File.Exists(last.BackupPath)
             ? $"Just imported {last.FileName}."
@@ -425,11 +428,20 @@ public sealed partial class PeopleViewModel(AppServices services, Func<Task>? im
     [RelayCommand]
     private async Task UndoImportAsync()
     {
-        if (services.LastImport is not { } last) return;
+        if (Sending || services.LastImport is not { } last) return;
         ConfirmingUndoImport = false;
         try
         {
             await Task.Run(() => AppDatabase.RestoreFrom(last.BackupPath, last.ListPath));
+        }
+        catch (RestoreRefusedException e)
+        {
+            // Written to be shown, and it will not stop being true.
+            Log.Record("import.undo.refused");
+            services.LastImport = null;
+            RefreshUndoOffer();
+            Problem = $"{e.Message} The import stays.";
+            return;
         }
         catch (Exception e)
         {

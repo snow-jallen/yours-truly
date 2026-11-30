@@ -55,10 +55,9 @@ public partial class App : Application
             e.Handled = true;
             try
             {
-                (window.DataContext as MainWindowViewModel)?.ShowFailure(
-                    "Something went wrong, and what you were doing may not have finished. "
-                    + e.Exception.Message
-                    + " If it keeps happening, copy the log from Setup and send it to whoever helps you.");
+                // Not the exception's message: that is already in the log, and on screen
+                // it would be a library talking — sometimes quoting an address back.
+                (window.DataContext as MainWindowViewModel)?.ShowFailure(ScreenFailedViewModel.Unfinished);
             }
             catch (Exception failure)
             {

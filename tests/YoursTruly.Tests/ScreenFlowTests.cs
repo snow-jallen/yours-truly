@@ -82,6 +82,70 @@ public sealed class ScreenFlowTests : IDisposable
             Assert.Contains("10 marked no longer listed", import.Done, StringComparison.Ordinal);
         });
 
+    /// <summary>Replans run in the background; this waits for the one in flight.</summary>
+    private static async Task SettledAsync(ImportViewModel import)
+    {
+        for (var i = 0; import.Replanning && i < 500; i++) await Task.Delay(10);
+        Assert.False(import.Replanning);
+    }
+
+    /// <summary>"Yes, it is the whole list" was said about one list. Pointed at another,
+    /// the question is the other list's and has to be asked again.</summary>
+    [Fact]
+    public Task A_yes_about_one_list_is_not_carried_over_to_another() =>
+        Headless(async () =>
+        {
+            var (services, store) = Start();
+            await SeedTenAsync(services);
+            var other = In("neighbours.db");
+            File.Copy(In("soccer-team.db"), other);
+
+            var import = await RosterAsync(services, store);
+            Assert.True(import.AskingAboutDeactivation);
+            import.ConfirmDeactivationCommand.Execute(null);
+            Assert.True(import.IsReady);
+
+            import.Target = new ListChoice("Neighbours", other);
+            await SettledAsync(import);
+
+            Assert.True(import.AskingAboutDeactivation);
+            Assert.False(import.DeactivationConfirmed);
+            Assert.False(import.IsReady);
+            await import.ApplyCommand.ExecuteAsync(null);
+
+            await using var db = AppDatabase.Open(other);
+            Assert.Equal(0, await db.People.CountAsync(p => !p.IsActive));
+        });
+
+    /// <summary>A list that cannot be planned against leaves nothing to apply — least of
+    /// all the plan for the list chosen before it.</summary>
+    [Fact]
+    public Task A_list_that_cannot_be_opened_leaves_nothing_to_import() =>
+        Headless(async () =>
+        {
+            var (services, store) = Start();
+            await SeedTenAsync(services);
+            var import = await RosterAsync(services, store);
+            import.LeaveThemAloneCommand.Execute(null);
+            await SettledAsync(import);
+            Assert.True(import.IsReady);
+
+            var broken = In("broken.db");
+            File.WriteAllText(broken, "this is not a database, just some words in a file");
+            import.Target = new ListChoice("Broken", broken);
+            await SettledAsync(import);
+
+            Assert.False(import.IsReady);
+            Assert.True(import.Failed);
+            Assert.StartsWith("‘Broken’ could not be opened", import.Status, StringComparison.Ordinal);
+            Assert.DoesNotContain("SQLite", import.Status, StringComparison.OrdinalIgnoreCase);
+
+            await import.ApplyCommand.ExecuteAsync(null);
+            Assert.Equal("this is not a database, just some words in a file", File.ReadAllText(broken));
+            await using var db = services.Db();
+            Assert.Equal(10, await db.People.CountAsync());
+        });
+
     /// <summary>The backup ApplyAsync takes is what makes an import undoable; People
     /// offers it, and taking it puts the list back exactly as it was.</summary>
     [Fact]
@@ -107,6 +171,60 @@ public sealed class ScreenFlowTests : IDisposable
             Assert.Equal(10, people.Rows.Count);
             Assert.False(people.CanUndoImport);
             Assert.Contains("back exactly as it was", people.EditStatus, StringComparison.Ordinal);
+        });
+
+    /// <summary>Undoing an import puts back the whole list, and a send made after it is
+    /// part of the list: the record of who was sent what, and the floor under the
+    /// Gmail quota. So once anything has been sent, the import stays.</summary>
+    [Fact]
+    public Task An_import_is_not_undone_over_messages_sent_since() =>
+        Headless(async () =>
+        {
+            var (services, store) = Start();
+            await SeedTenAsync(services);
+            var import = await RosterAsync(services, store);
+            import.LeaveThemAloneCommand.Execute(null);
+            await import.ApplyCommand.ExecuteAsync(null);
+
+            await using (var db = services.Db())
+            {
+                db.MessageBatches.Add(new Data.Entities.MessageBatch { Body = "Practice moved", AudienceDescription = "Everyone (13)" });
+                await db.SaveChangesAsync();
+            }
+
+            var people = new PeopleViewModel(services);
+            await people.LoadAsync();
+            Assert.True(people.CanUndoImport);
+            await people.UndoImportCommand.ExecuteAsync(null);
+
+            Assert.Equal(13, people.Rows.Count);
+            Assert.Contains("Messages have been sent since this import", people.Problem, StringComparison.Ordinal);
+            Assert.False(people.CanUndoImport);
+            await using var after = services.Db();
+            Assert.Single(await after.MessageBatches.ToListAsync());
+        });
+
+    /// <summary>While a send runs it is writing to the list; putting the list back
+    /// under it would lose what it writes.</summary>
+    [Fact]
+    public Task An_import_cannot_be_undone_while_a_send_runs() =>
+        Headless(async () =>
+        {
+            var (services, store) = Start();
+            await SeedTenAsync(services);
+            var import = await RosterAsync(services, store);
+            import.LeaveThemAloneCommand.Execute(null);
+            await import.ApplyCommand.ExecuteAsync(null);
+
+            var people = new PeopleViewModel(services);
+            await people.LoadAsync();
+            Assert.True(people.CanUndoImport);
+
+            people.Sending = true;
+            Assert.False(people.CanUndoImport);
+            await people.UndoImportCommand.ExecuteAsync(null);
+
+            Assert.Equal(13, people.Rows.Count);
         });
 
     [Fact]

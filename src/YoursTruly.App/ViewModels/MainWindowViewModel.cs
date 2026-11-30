@@ -187,7 +187,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     /// <summary>Every screen holds a view of one list, so opening another means
     /// building them again rather than asking each to notice.</summary>
-    private void Build()
+    private void Build(SetupViewModel? keepSetup = null)
     {
         _import = new ImportViewModel(_services, _picker, _store, FinishedImporting, ShowPeopleAsync);
         _people = new PeopleViewModel(_services, ShowImportAsync);
@@ -200,24 +200,26 @@ public sealed partial class MainWindowViewModel : ObservableObject
             openExisting: OpenFromFileAsync,
             startEmpty: StartEmptyListAsync,
             openSaved: list => { OpenList = ListChoice.Of(list); return Task.CompletedTask; });
-        _setup = new SetupViewModel(
+        // The Setup being replaced may still have a change waiting to be written down,
+        // and what it would write is out of date now. It is told to stand down.
+        var replaced = _setup;
+        _setup = keepSetup ?? new SetupViewModel(
             _services, _store,
             databases: _picker as IDatabasePicker,
             databaseChanged: OnDatabaseChanged,
             clipboard: _clipboard,
             updates: _updates);
+        if (replaced is not null && !ReferenceEquals(replaced, _setup)) replaced.Retire();
         _people.Sending = _setup.Sending = Session.IsSending;
     }
 
     private void OnDatabaseChanged()
     {
-        var setup = _setup;
-        Build();
-        RefreshLists();
-
         // Keep the user on Setup, where they just pressed the button, and keep the
         // instance they are looking at so its message does not vanish.
-        _setup = setup;
+        var setup = _setup;
+        Build(keepSetup: setup);
+        RefreshLists();
         Current = setup;
     }
 
@@ -237,6 +239,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(CanSwitchList));
         OnPropertyChanged(nameof(SwitchListHint));
+        // A send writes into the list, so the import before it can no longer be undone
+        // without erasing that.
+        if (Session.IsSending) _services.LastImport = null;
         _people.Sending = _setup.Sending = Session.IsSending;
         CloseQuestion = CloseQuestionFor();
         if (!Session.IsSending)
@@ -578,6 +583,11 @@ public sealed class ScreenFailedViewModel(string message)
     /// go to the log, for whoever helps; on screen they would be a library talking.</summary>
     public const string Plain =
         "Something went wrong while opening it. If it keeps happening, copy the log from Setup and send it to whoever helps you.";
+
+    /// <summary>The same, for something nothing caught part-way through whatever the
+    /// user was doing.</summary>
+    public const string Unfinished =
+        "Something went wrong, and what you were doing may not have finished. If it keeps happening, copy the log from Setup and send it to whoever helps you.";
 
     public string Message { get; } = message;
 }

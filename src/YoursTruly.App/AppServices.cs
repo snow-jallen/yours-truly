@@ -37,8 +37,10 @@ public sealed class AppServices
     public string? SettingsProblem { get; private init; }
 
     /// <summary>The last import, while it can still be taken back: set when one lands,
-    /// offered on the People screen, and cleared once it is undone or another list is
-    /// opened. Null after an import into a brand-new list, which had nothing to go back to.</summary>
+    /// offered on the People screen, and cleared once it is undone, another list is
+    /// opened, or a send starts — a send writes its record into the list, and undoing
+    /// the import would erase it. Null after an import into a brand-new list, which had
+    /// nothing to go back to.</summary>
     public ViewModels.ImportUndo? LastImport { get; set; }
 
     /// <summary>Where the copy of the open list went when opening it meant upgrading it
@@ -123,6 +125,10 @@ public sealed class AppServices
     {
         DatabasePath = list.Path;
         UpgradeBackup = list.BackupBeforeUpgrade;
+        // The import just made is opened next, and that keeps the offer; any other list
+        // takes it away.
+        if (LastImport is { } last && !string.Equals(last.ListPath, list.Path, StringComparison.Ordinal))
+            LastImport = null;
         OpenProblem = null;
         if (list.BackupBeforeUpgrade is not null)
             Log.Record("database.upgraded", Log.Details(("backup", Redact.Path(list.BackupBeforeUpgrade))));

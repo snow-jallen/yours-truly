@@ -216,6 +216,54 @@ public sealed class ListOpeningTests : IDisposable
         Assert.Equal(made.TakeLast(AppDatabase.BackupsKept).Order(), left);
     }
 
+    [Fact]
+    public void Two_backups_in_the_same_second_are_both_kept()
+    {
+        var path = In("team.db");
+        AppDatabase.Prepare(path, DateTimeOffset.Now);
+        var now = new DateTimeOffset(2026, 10, 1, 9, 0, 0, TimeSpan.Zero);
+
+        var first = AppDatabase.BackUp(path, now);
+        var second = AppDatabase.BackUp(path, now);
+
+        Assert.NotEqual(first, second);
+        Assert.True(File.Exists(first));
+        Assert.True(File.Exists(second));
+    }
+
+    [Fact]
+    public async Task A_backup_is_not_restored_over_messages_sent_since_it_was_taken()
+    {
+        var path = In("team.db");
+        AppDatabase.Prepare(path, DateTimeOffset.Now);
+        var backup = AppDatabase.BackUp(path, DateTimeOffset.Now);
+
+        await using (var db = AppDatabase.Open(path))
+        {
+            db.MessageBatches.Add(new Data.Entities.MessageBatch { Body = "Practice moved", AudienceDescription = "Everyone (0)" });
+            await db.SaveChangesAsync();
+        }
+
+        var refused = Assert.Throws<RestoreRefusedException>(() => AppDatabase.RestoreFrom(backup, path));
+        Assert.Equal("Messages have been sent since this import, so undoing it would erase their record.", refused.Message);
+        await using var after = AppDatabase.Open(path);
+        Assert.Single(await after.MessageBatches.ToListAsync());
+    }
+
+    [Fact]
+    public void Opening_another_list_takes_back_the_offer_to_undo_an_import()
+    {
+        var path = In("team.db");
+        var services = AppServices.Start(path, _settings);
+        services.LastImport = new App.ViewModels.ImportUndo(path, "Team", In("backups/team.db"), "roster.csv");
+
+        services.SwitchTo(path);
+        Assert.NotNull(services.LastImport);
+
+        services.SwitchTo(In("neighbours.db"));
+        Assert.Null(services.LastImport);
+    }
+
     [UnixOnlyFact("file modes are a Unix idea; Windows uses the profile's ACLs")]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public void A_list_and_its_backups_are_for_their_owner_only()

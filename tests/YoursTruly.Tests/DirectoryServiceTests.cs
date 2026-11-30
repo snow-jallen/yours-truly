@@ -422,6 +422,32 @@ public sealed class DirectoryServiceTests : IDisposable
         Assert.Empty(await service.CorrectionsAsync());
     }
 
+    [Theory]
+    [InlineData(ContactKind.Phone)]
+    [InlineData(ContactKind.Email)]
+    public async Task Clearing_a_typed_detail_the_file_also_carries_goes_back_to_the_file(ContactKind kind)
+    {
+        using var db = Open();
+        var service = new DirectoryService(db);
+        var id = await service.AddPersonAsync(
+            "Winslade", "Verity", "V.Winslade@example.com", "(435) 555-0150", null, Today, areaCode: "435");
+
+        // A file then carries the very same values. They are marked as seen on the typed
+        // points rather than duplicated as imported ones.
+        await SeedAsync(db, Person("Winslade", "Verity", "v.winslade@example.com", "555-0150"));
+
+        await service.RemoveTypedAsync(id, kind);
+
+        // Emptying the box must not leave her with nothing: the file still says it.
+        var verity = (await service.RecipientsAsync()).Single();
+        Assert.Equal("+14355550150", verity.Phone);
+        Assert.Equal("v.winslade@example.com", verity.Email, ignoreCase: true);
+        var point = (await db.People.Include(p => p.ContactPoints).SingleAsync())
+            .ContactPoints.Single(c => c.Kind == kind);
+        Assert.Equal(ContactSource.Imported, point.Source);
+        Assert.True(point.IsPreferred);
+    }
+
     [Fact]
     public async Task Clearing_the_address_of_somebody_added_by_hand_leaves_them_without_one()
     {

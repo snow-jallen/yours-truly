@@ -16,7 +16,17 @@ if ! command -v dotnet >/dev/null 2>&1; then
   exit 0
 fi
 
-if ! dotnet test tests/YoursTruly.Tests --nologo --verbosity quiet \
+# Build first, on its own: a build that fails is not a privacy problem, and saying
+# "looks like a real phone number" about a compile error sends people hunting for
+# a number that is not there.
+if ! dotnet build tests/YoursTruly.Tests --nologo --verbosity quiet; then
+  echo >&2
+  echo "pre-commit: the tests did not build (the errors are above), so the privacy" >&2
+  echo "check could not run. Fix the build and commit again." >&2
+  exit 1
+fi
+
+if ! dotnet test tests/YoursTruly.Tests --no-build --nologo --verbosity quiet \
      --filter "FullyQualifiedName~YoursTruly.Tests.PrivacyGuardTests"; then
   echo >&2
   echo "pre-commit: something in the working tree looks like a real phone number or" >&2

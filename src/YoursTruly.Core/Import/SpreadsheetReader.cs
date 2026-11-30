@@ -195,7 +195,9 @@ public static class SpreadsheetReader
         var bestScore = -1;
         foreach (var candidate in (char[])[',', ';', '\t'])
         {
-            var rows = ParseCsv(sample, candidate, 50, CancellationToken.None) ?? [];
+            // Only the opening rows are judged; a longer file is cut short there rather
+            // than refused, or every candidate scores nothing and a comma wins by default.
+            var rows = ParseCsv(sample, candidate, 50, CancellationToken.None, truncate: true) ?? [];
             if (rows.Count > 1) rows.RemoveAt(rows.Count - 1);   // the sample may cut the last row short
             var counts = rows.Where(r => r.Count > 1).Select(r => r.Count).ToList();
             if (counts.Count == 0) continue;
@@ -206,8 +208,10 @@ public static class SpreadsheetReader
         return best;
     }
 
-    /// <summary>The rows, or null when there are more than <paramref name="most"/>.</summary>
-    private static List<List<string>>? ParseCsv(string text, char delimiter, int most, CancellationToken cancellation)
+    /// <summary>The rows, or null when there are more than <paramref name="most"/> —
+    /// unless <paramref name="truncate"/>, when it is the first <paramref name="most"/>.</summary>
+    private static List<List<string>>? ParseCsv(
+        string text, char delimiter, int most, CancellationToken cancellation, bool truncate = false)
     {
         var rows = new List<List<string>>();
         var row = new List<string>();
@@ -241,6 +245,7 @@ public static class SpreadsheetReader
                 rows.Add(row);
                 row = [];
                 any = false;
+                if (rows.Count >= most && truncate) return rows;
                 if (rows.Count > most) return null;
                 if (rows.Count % 1000 == 0) cancellation.ThrowIfCancellationRequested();
             }
