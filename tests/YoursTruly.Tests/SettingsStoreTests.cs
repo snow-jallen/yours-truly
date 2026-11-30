@@ -18,7 +18,8 @@ public sealed class SettingsStoreTests : IDisposable
     {
         var settings = _store.Load();
         Assert.Equal("smtp.gmail.com", settings.Email.Host);
-        Assert.Equal("435", settings.DefaultAreaCode);
+        // No made-up area code: a wrong one puts a stranger's number on every seven-digit one.
+        Assert.Equal("", settings.DefaultAreaCode);
         Assert.False(settings.Email.IsComplete);
         Assert.False(settings.Twilio.IsComplete);
     }

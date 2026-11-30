@@ -239,8 +239,9 @@ public sealed record AppSettings
     public TwilioSettings Twilio { get; init; } = new();
 
     /// <summary>Supplied when a file prints a seven-digit number, with no way of
-    /// knowing where it is.</summary>
-    public string DefaultAreaCode { get; init; } = "435";
+    /// knowing where it is. Empty until the user says: a guessed one puts the wrong
+    /// area code on every such number, and a text to a wrong number reaches a stranger.</summary>
+    public string DefaultAreaCode { get; init; } = "";
 
     public Appearance Appearance { get; init; } = Appearance.System;
 
