@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using YoursTruly.Core.Domain;
 
 namespace YoursTruly.Core.Import;
 
@@ -162,14 +163,9 @@ public static partial class Normalizer
         var raw = Blank(value);
         if (raw is null) return (null, null, false);
 
-        var digits = new string(raw.Where(char.IsAsciiDigit).ToArray());
-        return digits.Length switch
-        {
-            10 => (raw, $"+1{digits}", false),
-            11 when digits[0] == '1' => (raw, $"+{digits}", false),
-            7 => (raw, $"+1{defaultAreaCode}{digits}", true),
-            _ => (raw, null, false),
-        };
+        return PhoneNumber.Parse(raw, defaultAreaCode) is { } number
+            ? (raw, number.E164, number.AreaCodeAssumed)
+            : (raw, null, false);
     }
 
     private static string? Blank(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();

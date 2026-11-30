@@ -18,9 +18,9 @@ public static class Redact
         var at = raw.IndexOf('@');
         if (at > 0) return $"{Ends(raw[..at])}@{Ends(raw[(at + 1)..])}";
 
-        var digits = raw.Where(char.IsAsciiDigit).ToArray();
+        var digits = YoursTruly.Core.Domain.PhoneNumber.Digits(raw);
         return digits.Length >= 4
-            ? $"…{new string(digits[^2..])} ({digits.Length} digits)"
+            ? $"…{digits[^2..]} ({digits.Length} digits)"
             : Ends(raw);
     }
 

@@ -109,8 +109,7 @@ public sealed record AudienceFilter
     private static bool Has(string? value, string term) =>
         value is not null && value.Contains(term, StringComparison.OrdinalIgnoreCase);
 
-    private static string Digits(string? value) =>
-        new((value ?? "").Where(char.IsAsciiDigit).ToArray());
+    private static string Digits(string? value) => PhoneNumber.Digits(value);
 }
 
 public enum AudienceSortKey
