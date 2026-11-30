@@ -6,9 +6,10 @@ namespace YoursTruly.Core.Domain;
 /// area code was supplied rather than printed.
 ///
 /// One reading of a printed number, used by the importer, the display, the search box
-/// and the log. Four slightly different readings is how "+65 9123 4567" used to become
-/// a North American number belonging to somebody else: the plus was thrown away with
-/// the punctuation and the eleven digits that were left looked like a 1 and ten more.
+/// and the log. Four slightly different readings is how a number written with a foreign
+/// country code used to become a North American number belonging to somebody else: the
+/// plus was thrown away with the punctuation and the digits that were left looked like
+/// a North American number.
 ///
 /// The rule is deliberately narrow, because a wrong number is worse than no number —
 /// no number is said out loud on the send screen, and a wrong one texts a stranger:

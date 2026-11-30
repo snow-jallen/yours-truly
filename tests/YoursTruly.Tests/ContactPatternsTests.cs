@@ -12,7 +12,7 @@ public sealed class ContactPatternsTests
     [InlineData("+1 435 555 0103", "+1 435 555 0103")]
     // A file of people outside North America has to be readable at all.
     [InlineData("Ottilie Brandt +44 20 7946 0958", "+44 20 7946 0958")]
-    [InlineData("+61 4 5550 1234", "+61 4 5550 1234")]
+    [InlineData("+61 491 570 156", "+61 491 570 156")]
     [InlineData("+49 (0)30 5550 1234", "+49 (0)30 5550 1234")]
     public void Finds_a_phone_number(string text, string expected) =>
         Assert.Equal(expected, ContactPatterns.FindPhone(text));

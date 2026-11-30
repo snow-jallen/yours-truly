@@ -16,8 +16,14 @@ public sealed class PhoneNumberTests
     }
 
     [Theory]
-    [InlineData("+65 9123 4567", "+6591234567")]
-    [InlineData("+64 9 123 4567", "+6491234567")]
+    // Numbers from the ranges Ofcom and ACMA set aside for fiction, so none of them
+    // belongs to anybody.
+    [InlineData("+61 491 570 156", "+61491570156")]
+    [InlineData("+44 20 7946 0958", "+442079460958")]
+    // Ten digits after the plus that, with the plus thrown away, are shaped exactly
+    // like a North American number: area code 614, exchange 915. Cut short from the
+    // fictional Australian range so it cannot be anybody's number either way.
+    [InlineData("+61 491 570 15", "+6149157015")]
     [InlineData("+447700900123", "+447700900123")]
     [InlineData("+44 7700 900123", "+447700900123")]
     public void A_number_written_with_its_country_code_is_kept_as_that_country(string printed, string e164)
@@ -38,7 +44,7 @@ public sealed class PhoneNumberTests
     }
 
     [Theory]
-    [InlineData("0412 345 678")]       // an Australian mobile, written the local way
+    [InlineData("0491 570 156")]       // an Australian mobile, written the local way (ACMA's fictional range)
     [InlineData("135-555-0100")]       // area codes do not start with 1
     [InlineData("4351550100")]         // nor do exchanges
     [InlineData("+1 135 555 0100")]
@@ -76,19 +82,19 @@ public sealed class PhoneNumberTests
     [Fact]
     public void The_importer_reads_numbers_the_same_way()
     {
-        var (raw, e164, assumed) = Normalizer.ParsePhone("+65 9123 4567");
-        Assert.Equal("+65 9123 4567", raw);
-        Assert.Equal("+6591234567", e164);
+        var (raw, e164, assumed) = Normalizer.ParsePhone("+61 491 570 156");
+        Assert.Equal("+61 491 570 156", raw);
+        Assert.Equal("+61491570156", e164);
         Assert.False(assumed);
 
-        Assert.Null(Normalizer.ParsePhone("0412 345 678").E164);
+        Assert.Null(Normalizer.ParsePhone("0491 570 156").E164);
     }
 
     [Fact]
     public void A_number_from_elsewhere_is_shown_as_written_and_a_local_one_tidied()
     {
-        Assert.Equal("+6591234567", PhoneFormat.ForDisplay("+6591234567"));
+        Assert.Equal("+61491570156", PhoneFormat.ForDisplay("+61491570156"));
         Assert.Equal("(435) 555-0100", PhoneFormat.ForDisplay("+1 435 555 0100"));
-        Assert.Equal("0412 345 678", PhoneFormat.ForDisplay("0412 345 678"));
+        Assert.Equal("0491 570 156", PhoneFormat.ForDisplay("0491 570 156"));
     }
 }
