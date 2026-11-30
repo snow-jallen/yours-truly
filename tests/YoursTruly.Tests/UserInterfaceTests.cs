@@ -786,10 +786,7 @@ public sealed class UserInterfaceTests : IDisposable
     /// <summary>The lists are the point of these screens, so they take whatever room
     /// the window has rather than a height picked in advance. Asserted by measuring,
     /// because a fixed height looks perfectly fine until somebody maximises.</summary>
-    [Theory(Skip = "Never actually ran until the InWindow helper was fixed; the scroller does " +
-        "grow when the window grows, but by exactly 400px where the assertion requires strictly " +
-        "more than 400px of growth - possibly a threshold slightly too tight rather than a real " +
-        "layout regression. Pre-existing - needs triage.")]
+    [Theory]
     [InlineData("people", "PeopleScroller")]
     [InlineData("send", "RecipientScroller")]
     public Task A_list_grows_with_the_window(string screen, string scroller) =>
