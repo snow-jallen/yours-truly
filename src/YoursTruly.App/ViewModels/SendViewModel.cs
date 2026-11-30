@@ -522,7 +522,7 @@ public sealed partial class SendViewModel : ObservableObject
             var settings = store.Load();
             if (settings.Twilio.TestNumber.Trim().Length == 0)
             {
-                VoiceStatus = "Add your own mobile number on the Setup screen so Yours Truly knows where to call.";
+                VoiceStatus = "Type your own mobile number into ‘Your mobile’ at the top of the Setup screen, so there is somewhere to send it.";
                 return;
             }
 
