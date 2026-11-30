@@ -78,7 +78,7 @@
           <StackPanel Spacing="4">
             <TextBlock Text="Your list" FontSize="11.5" FontWeight="SemiBold"
                        Foreground="{DynamicResource Ink2}"/>
-            <ComboBox Name="ListSwitcher" HorizontalAlignment="Stretch"
+            <ComboBox Name="ListSwitcher" HorizontalAlignment="Stretch" AutomationProperties.Name="Your list"
                       ItemsSource="{Binding Lists}" SelectedItem="{Binding OpenList}"
                       PlaceholderText="No list open"/>
             <TextBlock Text="{Binding ListStatus}" FontSize="11" TextWrapping="Wrap"

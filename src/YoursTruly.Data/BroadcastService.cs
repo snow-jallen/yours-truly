@@ -305,7 +305,7 @@ public sealed class BroadcastService(
         UnreachableReason.NoChannelChosen => "Nobody has chosen how to contact this person yet.",
         UnreachableReason.MissingAddress => "There is no address or number for the channel they prefer.",
         UnreachableReason.ChannelNotSupported => "Yours Truly cannot send on the channel they prefer yet.",
-        UnreachableReason.NotInDirectory => "This person is no longer in the directory.",
+        UnreachableReason.NotInDirectory => "This person is no longer listed.",
         _ => "This person could not be reached.",
     };
 }

@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:YoursTruly.App.ViewModels"
+             xmlns:views="using:YoursTruly.App.Views"
              x:Class="YoursTruly.App.Views.GroupsView"
              x:DataType="vm:GroupsViewModel">
 
@@ -13,7 +14,13 @@
                  Text="Lists of people you send to again and again. Choose one to see who is in it, add or take people out, or send it a message."/>
     </StackPanel>
 
-    <Grid Grid.Row="1" ColumnDefinitions="300,*" ColumnSpacing="20" Margin="0,18,0,0">
+    <!-- The list of groups takes a share of the width, between limits, rather than a
+         fixed 300: at the smallest window a fixed one left the chosen group a sliver. -->
+    <Grid Grid.Row="1" ColumnSpacing="20" Margin="0,18,0,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="0.32*" MinWidth="210" MaxWidth="300"/>
+        <ColumnDefinition Width="*"/>
+      </Grid.ColumnDefinitions>
 
       <!-- Every group, and making a new one -->
       <Border Grid.Column="0" Classes="card" Padding="0" ClipToBounds="True">
@@ -22,8 +29,10 @@
             <TextBlock Classes="eyebrow" Text="NEW GROUP"/>
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="7">
               <TextBox Grid.Column="0" Text="{Binding NewGroupName}" MaxLength="60"
-                       PlaceholderText="Activities committee"/>
-              <Button Grid.Column="1" Classes="primary" Content="Make it"
+                       AutomationProperties.Name="Name of the new group"
+                       PlaceholderText="e.g. Coaches"/>
+              <!-- Plain, not filled: "Send a message" is the one filled button here. -->
+              <Button Grid.Column="1" Content="Create group" Padding="10,8"
                       Command="{Binding CreateGroupCommand}"/>
             </Grid>
           </StackPanel>
@@ -34,6 +43,7 @@
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:GroupRow">
                     <Button Classes="sentrow" Classes.on="{Binding IsSelected}"
+                            AutomationProperties.Name="{Binding Spoken}"
                             Command="{Binding OpenCommand}" HorizontalAlignment="Stretch">
                       <StackPanel Spacing="2">
                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13.5"
@@ -57,7 +67,7 @@
         <TextBlock TextWrapping="Wrap" FontSize="13" Foreground="{DynamicResource Ink2}" MaxWidth="560"
                    HorizontalAlignment="Left"
                    Text="Name one on the left — a committee, a team, anyone you message together — then add people to it. Importing a file can fill them too, from a column like Team or Class. You can also tick people on the Send screen and save them as a group."/>
-        <TextBlock Text="{Binding Status}" FontSize="12.5" TextWrapping="Wrap"
+        <TextBlock Classes="status" Text="{Binding Status}" FontSize="12.5" TextWrapping="Wrap"
                    Foreground="{DynamicResource Ink2}"/>
       </StackPanel>
 
@@ -65,10 +75,12 @@
       <Grid Grid.Column="1" RowDefinitions="Auto,Auto,Auto,*" IsVisible="{Binding HasSelection}">
         <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
           <TextBox Grid.Column="0" Text="{Binding EditName}" MaxLength="60" FontSize="15"
+                   AutomationProperties.Name="Name of this group"
                    FontWeight="SemiBold"/>
           <Button Grid.Column="1" Content="Save name" Command="{Binding RenameCommand}"/>
-          <Button Grid.Column="2" Content="Delete group" Command="{Binding StartDeletingCommand}"/>
-          <Button Grid.Column="3" Classes="primary" Content="Send message"
+          <Button Grid.Column="2" Name="DeleteGroupButton" Classes="danger" Content="Delete group"
+                  Command="{Binding StartDeletingCommand}"/>
+          <Button Grid.Column="3" Classes="primary" Content="Send a message"
                   Command="{Binding SendCommand}"/>
         </Grid>
 
@@ -76,12 +88,16 @@
           <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
             <TextBlock Grid.Column="0" Text="{Binding DeleteLine}" TextWrapping="Wrap" FontSize="12.5"
                        VerticalAlignment="Center" Foreground="{DynamicResource Ink}"/>
-            <Button Grid.Column="1" Content="Delete it" Command="{Binding DeleteCommand}"/>
-            <Button Grid.Column="2" Content="Keep it" Command="{Binding KeepGroupCommand}"/>
+            <Button Grid.Column="1" Classes="danger" Content="Delete it" Command="{Binding DeleteCommand}"/>
+            <!-- Keeping it is the safe answer, so it is where the keyboard lands and
+                 what Escape does. -->
+            <Button Grid.Column="2" Content="Keep it" Command="{Binding KeepGroupCommand}"
+                    IsCancel="{Binding ConfirmingDelete}"
+                    views:FocusWhen.Open="{Binding ConfirmingDelete}"/>
           </Grid>
         </Border>
 
-        <TextBlock Grid.Row="2" Text="{Binding Status}" FontSize="12.5" TextWrapping="Wrap" Margin="0,8,0,0"
+        <TextBlock Grid.Row="2" Classes="status" Text="{Binding Status}" FontSize="12.5" TextWrapping="Wrap" Margin="0,8,0,0"
                    Foreground="{DynamicResource Ink2}" IsVisible="{Binding Status.Length}"/>
 
         <Grid Grid.Row="3" ColumnDefinitions="*,*" ColumnSpacing="16" Margin="0,14,0,0">
@@ -102,10 +118,11 @@
                                        Foreground="{DynamicResource Ink}"/>
                             <TextBlock Text="{Binding Detail}" FontSize="11.5" Foreground="{DynamicResource Ink3}"
                                        IsVisible="{Binding !HasLeft}"/>
-                            <TextBlock Text="No longer in the directory" FontSize="11.5"
+                            <TextBlock Text="No longer listed" FontSize="11.5"
                                        Foreground="{DynamicResource Warn}" IsVisible="{Binding HasLeft}"/>
                           </StackPanel>
                           <Button Grid.Column="1" Content="Take out" Padding="9,3" FontSize="12"
+                                  AutomationProperties.Name="{Binding TakeOutLabel}"
                                   Command="{Binding ActCommand}"/>
                         </Grid>
                       </Border>
@@ -123,6 +140,7 @@
             <TextBlock Grid.Row="0" Classes="eyebrow" Text="ADD PEOPLE" Margin="0,0,0,7"/>
             <Grid Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,0,0,8">
               <TextBox Grid.Column="0" Text="{Binding AddSearch}"
+                       AutomationProperties.Name="Search for people to add"
                        PlaceholderText="Search a name, email, phone or note"/>
               <Button Grid.Column="1" Content="Add all shown" Command="{Binding AddAllShownCommand}"
                       IsEnabled="{Binding AnyCandidates}"/>
@@ -141,6 +159,7 @@
                             <TextBlock Text="{Binding Detail}" FontSize="11.5" Foreground="{DynamicResource Ink3}"/>
                           </StackPanel>
                           <Button Grid.Column="1" Content="Add" Padding="12,3" FontSize="12"
+                                  AutomationProperties.Name="{Binding AddLabel}"
                                   Command="{Binding ActCommand}"/>
                         </Grid>
                       </Border>
