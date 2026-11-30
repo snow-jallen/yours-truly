@@ -40,7 +40,8 @@ public static class RecordBlockReader
 
     /// <summary>The people this document holds, or null when it is not laid out this
     /// way at all.</summary>
-    public static IReadOnlyList<SheetRow>? Read(IReadOnlyList<IReadOnlyList<TextLine>> pages)
+    public static IReadOnlyList<SheetRow>? Read(
+        IReadOnlyList<IReadOnlyList<TextLine>> pages, CancellationToken cancellation = default)
     {
         var runs = Split(pages);
         if (runs.Count == 0) return null;
@@ -55,6 +56,7 @@ public static class RecordBlockReader
 
         foreach (var run in runs)
         {
+            cancellation.ThrowIfCancellationRequested();
             if (Same(run.Size, heading) && run.Text.Contains(',', StringComparison.Ordinal))
             {
                 people.AddRange(PeopleIn(block, surname, nameSize, detailSize));
@@ -81,7 +83,7 @@ public static class RecordBlockReader
                 var size = line.TextSize;
                 if (size <= 0) continue;
                 foreach (var run in line.Runs(size * BetweenBands))
-                    runs.Add(new Run(run.X, line.Baseline, size, run.Text, page + 1));
+                    runs.Add(new Run(run.X, line.Baseline, size, ContactPatterns.Clip(run.Text), page + 1));
             }
         return runs;
     }

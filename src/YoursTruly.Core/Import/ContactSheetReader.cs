@@ -18,25 +18,48 @@ namespace YoursTruly.Core.Import;
 /// linearly interleaves the columns into nonsense. See docs/architecture.md.</summary>
 public static class ContactSheetReader
 {
-    public static ContactSheet Read(string path)
+    /// <summary>The largest file Yours Truly will open. A directory of thousands of people
+    /// is a few megabytes; anything near this is not a list of people, and reading it
+    /// would only hold the app up.</summary>
+    public const long LargestFile = 50L * 1024 * 1024;
+
+    /// <summary>The most pages Yours Truly will read. Every page is read into memory
+    /// before any of it is understood, so a document claiming a million pages has to
+    /// be turned away before it is opened rather than after.</summary>
+    public const int MostPages = 1000;
+
+    public static ContactSheet Read(string path) => Read(path, CancellationToken.None);
+
+    public static ContactSheet Read(string path, CancellationToken cancellation)
     {
         using var stream = File.OpenRead(path);
-        return Read(stream, Path.GetFileName(path));
+        return Read(stream, Path.GetFileName(path), cancellation);
     }
 
-    public static ContactSheet Read(Stream stream, string fileName)
-    {
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        var bytes = buffer.ToArray();
-        var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
+    public static ContactSheet Read(Stream stream, string fileName) =>
+        Read(stream, fileName, CancellationToken.None);
 
-        using var document = PdfDocument.Open(bytes);
+    /// <summary>Reads a file of people. The file is untrusted — it came from somewhere
+    /// else — so it is refused, in words, if it is too big or has too many pages, and
+    /// <paramref name="cancellation"/> stops a long read between pages.</summary>
+    public static ContactSheet Read(Stream stream, string fileName, CancellationToken cancellation)
+    {
+        var bytes = Load(stream, fileName, cancellation);
+        var sha = Convert.ToHexStringLower(SHA256.HashData(bytes.AsSpan()));
+
+        using var document = Open(bytes, fileName);
         var pageCount = document.NumberOfPages;
+        if (pageCount > MostPages)
+            throw new ImportException(
+                $"'{fileName}' has {pageCount:N0} pages, which is more than Yours Truly can read " +
+                $"({MostPages:N0}). If it is a list of people, try exporting it in smaller parts.");
 
         var pages = new List<IReadOnlyList<TextLine>>();
         for (var number = 1; number <= pageCount; number++)
+        {
+            cancellation.ThrowIfCancellationRequested();
             pages.Add(PdfTableReader.ReadLines(document.GetPage(number)));
+        }
 
         // The rhythm of the rows is a fact about the document, not about one page of
         // it. Worked out across all of them, because a last page holding two rows has
@@ -49,9 +72,9 @@ public static class ContactSheetReader
         // after it: a heading row says what the columns *mean*, which no amount of
         // geometry can work out, and a directory's households carry people with no
         // contact details at all, whom anchoring would never see.
-        var sheet = ReadTable(pages, rowBreak, pageCount, fileName, sha)
-                 ?? ReadDirectory(pages, pageCount, fileName, sha)
-                 ?? ReadAnchored(pages, pageCount, fileName, sha);
+        var sheet = ReadTable(pages, rowBreak, pageCount, fileName, sha, cancellation)
+                 ?? ReadDirectory(pages, pageCount, fileName, sha, cancellation)
+                 ?? ReadAnchored(pages, pageCount, fileName, sha, cancellation);
 
         return sheet ?? throw new ImportException(
             $"Yours Truly could not find any people in '{fileName}'. It looks for a table with a heading " +
@@ -60,11 +83,49 @@ public static class ContactSheetReader
             "all, so it cannot be read this way.");
     }
 
+    /// <summary>The whole file, read once and no further than <see cref="LargestFile"/>.
+    /// The buffer is handed on as it is rather than copied again.</summary>
+    internal static ArraySegment<byte> Load(Stream stream, string fileName, CancellationToken cancellation)
+    {
+        if (stream.CanSeek && stream.Length - stream.Position > LargestFile) throw TooLarge(fileName);
+
+        var buffer = new MemoryStream(stream.CanSeek ? (int)(stream.Length - stream.Position) : 0);
+        var chunk = new byte[81920];
+        int read;
+        while ((read = stream.Read(chunk, 0, chunk.Length)) > 0)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (buffer.Length + read > LargestFile) throw TooLarge(fileName);
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.TryGetBuffer(out var segment) ? segment : buffer.ToArray();
+    }
+
+    private static ImportException TooLarge(string fileName) => new(
+        $"'{fileName}' is larger than Yours Truly can read (over {LargestFile / (1024 * 1024)} MB). " +
+        "A list of people is usually far smaller than that — check this is the right file, or " +
+        "export the list again with fewer columns or in parts.");
+
+    private static PdfDocument Open(ArraySegment<byte> bytes, string fileName)
+    {
+        try
+        {
+            return PdfDocument.Open(new MemoryStream(bytes.Array!, bytes.Offset, bytes.Count, writable: false));
+        }
+        catch (Exception e) when (e is not OperationCanceledException and not ImportException)
+        {
+            throw new ImportException(
+                $"Yours Truly could not open '{fileName}' as a PDF. It may be damaged, protected with " +
+                "a password, or a different kind of file with .pdf on the end. Try opening it in a PDF " +
+                "viewer and saving or exporting it again.");
+        }
+    }
+
     // --- a table with headings ------------------------------------------------------
 
     private static ContactSheet? ReadTable(
         IReadOnlyList<IReadOnlyList<TextLine>> pages, double rowBreak,
-        int pageCount, string fileName, string sha)
+        int pageCount, string fileName, string sha, CancellationToken cancellation)
     {
         HeadingRow? first = null;
         var firstPage = 0;
@@ -81,6 +142,7 @@ public static class ContactSheetReader
         var bodies = new List<(int Page, HeadingRow Heading, List<TextLine> Lines)>();
         for (var i = firstPage; i < pages.Count; i++)
         {
+            cancellation.ThrowIfCancellationRequested();
             var own = i == firstPage ? first : HeadingOn(pages[i], rowBreak);
             var floor = own is null ? double.PositiveInfinity : own.Baseline;
             bodies.Add((i + 1, own ?? first, [.. pages[i].Where(l => l.Baseline < floor && !IsFooterText(l))]));
@@ -101,6 +163,7 @@ public static class ContactSheetReader
         var pieces = new List<Piece>();
         foreach (var (page, original, lines) in bodies)
         {
+            cancellation.ThrowIfCancellationRequested();
             var heading = fitted[original];
             var body = lines.Where(l => !IsFurniture(l, heading)).ToList();
             var groups = PdfTableReader.GroupIntoRows(body, rowBreak);
@@ -328,9 +391,10 @@ public static class ContactSheetReader
     // --- a printed directory rather than a table --------------------------------------
 
     private static ContactSheet? ReadDirectory(
-        IReadOnlyList<IReadOnlyList<TextLine>> pages, int pageCount, string fileName, string sha)
+        IReadOnlyList<IReadOnlyList<TextLine>> pages, int pageCount, string fileName, string sha,
+        CancellationToken cancellation)
     {
-        var rows = RecordBlockReader.Read(pages);
+        var rows = RecordBlockReader.Read(pages, cancellation);
         return rows is null
             ? null
             : new ContactSheet(["Name", "Email", "Phone"], rows, pageCount, fileName, sha)
@@ -351,9 +415,10 @@ public static class ContactSheetReader
     /// <see cref="RecordReader"/> finds the records instead of the lines, and returns
     /// null rather than guessing.</summary>
     private static ContactSheet? ReadAnchored(
-        IReadOnlyList<IReadOnlyList<TextLine>> pages, int pageCount, string fileName, string sha)
+        IReadOnlyList<IReadOnlyList<TextLine>> pages, int pageCount, string fileName, string sha,
+        CancellationToken cancellation)
     {
-        var rows = RecordReader.Read(pages);
+        var rows = RecordReader.Read(pages, cancellation);
         return rows is null
             ? null
             : new ContactSheet(["Name", "Email", "Phone"], rows, pageCount, fileName, sha)
