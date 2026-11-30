@@ -29,11 +29,35 @@ public sealed class ImportService(AppDbContext db)
         };
     }
 
-    /// <summary>Writes the plan. Everything lands or nothing does.</summary>
+    /// <summary>Writes the plan. Everything lands or nothing does.
+    ///
+    /// A plan that would mark most of the list as gone is refused with an
+    /// <see cref="ImportException"/> until the user has confirmed it — see
+    /// <see cref="ImportPlan.WouldDeactivateMostOfTheList"/>.</summary>
     public async Task<ImportRun> ApplyAsync(
         ContactSheet sheet, ImportPlan plan, ImportMapping mapping, DateOnly today,
         CancellationToken cancellation = default)
     {
+        if (plan.WouldDeactivateMostOfTheList && !plan.DeactivationConfirmed)
+            throw new ImportException(
+                $"This file would mark {plan.Deactivated.Count} of the {plan.ListedBefore} people on this "
+                + "list as no longer listed, because so few of them are in it. That usually means it is "
+                + "the wrong file, or it belongs in a different list. If they really have all left, "
+                + "confirm it; if this file is an extra list rather than the whole of one, turn off "
+                + "marking people who are missing from it.");
+
+        // Everybody this touches, with their contact points, in one query rather than
+        // one per person.
+        var ids = plan.Updated.Select(u => u.Existing.Id)
+            .Concat(plan.Reactivated.Select(r => r.Existing.Id))
+            .Concat(plan.UnchangedPeople.Select(u => u.Existing.Id))
+            .Concat(plan.Deactivated.Select(d => d.Id))
+            .ToHashSet();
+        var loaded = await db.People.Include(p => p.ContactPoints)
+            .Where(p => ids.Contains(p.Id))
+            .ToDictionaryAsync(p => p.Id, cancellation);
+        Person Load(Guid id) => loaded[id];
+
         await using var transaction = await db.Database.BeginTransactionAsync(cancellation);
 
         var run = new ImportRun
@@ -82,7 +106,7 @@ public sealed class ImportService(AppDbContext db)
 
         foreach (var update in plan.Updated)
         {
-            var person = await LoadAsync(update.Existing.Id, cancellation);
+            var person = Load(update.Existing.Id);
             ApplyFields(person, update.Incoming, mapping, today);
             person.LastSeenOn = today;
             foreach (var change in update.Changes)
@@ -100,7 +124,7 @@ public sealed class ImportService(AppDbContext db)
 
         foreach (var returning in plan.Reactivated)
         {
-            var person = await LoadAsync(returning.Existing.Id, cancellation);
+            var person = Load(returning.Existing.Id);
             person.IsActive = true;
             person.DeactivatedOn = null;
             person.LastSeenOn = today;
@@ -110,9 +134,21 @@ public sealed class ImportService(AppDbContext db)
             Join(person.Id, returning.Incoming);
         }
 
+        // Nothing to change, but still in the file: seen today, and in whatever group the
+        // file puts them in. Without this, mapping a Team column on the second import of
+        // a file put nobody in any team, because nobody had changed.
+        foreach (var same in plan.UnchangedPeople)
+        {
+            var person = Load(same.Existing.Id);
+            person.LastSeenOn = today;
+            person.Source = PersonSource.Imported;
+            SyncContact(person, same.Incoming, mapping, today);
+            Join(person.Id, same.Incoming);
+        }
+
         foreach (var gone in plan.Deactivated)
         {
-            var person = await LoadAsync(gone.Id, cancellation);
+            var person = Load(gone.Id);
             person.IsActive = false;
             person.DeactivatedOn = today;
             person.UpdatedAt = DateTimeOffset.UtcNow;
@@ -131,9 +167,6 @@ public sealed class ImportService(AppDbContext db)
         await transaction.CommitAsync(cancellation);
         return run;
     }
-
-    private Task<Person> LoadAsync(Guid id, CancellationToken cancellation) =>
-        db.People.Include(p => p.ContactPoints).FirstAsync(p => p.Id == id, cancellation);
 
     /// <summary>Copies the fields this file is being imported for. Chosen channels and
     /// notes are untouched by design, and so is any field the mapping does not carry:

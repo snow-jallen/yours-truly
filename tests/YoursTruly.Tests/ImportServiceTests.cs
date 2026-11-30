@@ -38,11 +38,11 @@ public sealed class ImportServiceTests : IDisposable
 
     private static async Task<ImportRun> ImportAsync(
         AppDbContext db, IReadOnlyList<NormalizedPerson> people, DateOnly on,
-        ImportMapping? mapping = null)
+        ImportMapping? mapping = null, bool confirmed = false)
     {
         var used = mapping ?? Everything;
         var existing = await DirectoryService.ExistingPeople(db).ToListAsync();
-        var plan = ImportPlanner.Plan(people, existing, used);
+        var plan = ImportPlanner.Plan(people, existing, used) with { DeactivationConfirmed = confirmed };
         return await new ImportService(db).ApplyAsync(Sheet(), plan, used, on);
     }
 
@@ -150,7 +150,7 @@ public sealed class ImportServiceTests : IDisposable
         await ImportAsync(db, [Person("Peacock", "Alvin")], Today);
         var id = (await db.People.FirstAsync()).Id;
 
-        await ImportAsync(db, [], Later);
+        await ImportAsync(db, [], Later, confirmed: true);
         await ImportAsync(db, [Person("Peacock", "Alvin")], Later.AddDays(30));
 
         var alvin = await db.People.FirstAsync();
@@ -296,6 +296,51 @@ public sealed class ImportServiceTests : IDisposable
 
         var committee = (await new GroupService(db).ListAsync()).Single();
         Assert.Equal(2, committee.Members);
+    }
+
+    [Fact]
+    public async Task Mapping_a_column_of_teams_later_fills_the_teams_with_people_already_there()
+    {
+        using var db = Open();
+        // The first time, the Team column was set to "Don't import".
+        await ImportAsync(db, [Person("Ashgrove", "Adelaide"), Person("Quilley", "Barnaby")], Today);
+
+        // The second time it is set to Groups. Nobody's details changed.
+        await ImportAsync(db, [
+            Person("Ashgrove", "Adelaide", groups: "U12 Blue"),
+            Person("Quilley", "Barnaby", groups: "U12 Blue"),
+        ], Later);
+
+        var blue = Assert.Single(await new GroupService(db).ListAsync());
+        Assert.Equal(2, blue.Members);
+        Assert.All(await db.People.ToListAsync(), p => Assert.Equal(Later, p.LastSeenOn));
+    }
+
+    [Fact]
+    public async Task Somebody_who_moved_team_joins_the_new_one_and_stays_in_the_old()
+    {
+        using var db = Open();
+        await ImportAsync(db, [Person("Ashgrove", "Adelaide", groups: "U12 Blue")], Today);
+        await ImportAsync(db, [Person("Ashgrove", "Adelaide", groups: "U14 Red")], Later);
+
+        var groups = await new GroupService(db).ListAsync();
+        Assert.Equal(["U12 Blue", "U14 Red"], groups.Select(g => g.Name));
+        Assert.All(groups, g => Assert.Equal(1, g.Members));
+    }
+
+    [Fact]
+    public async Task A_file_that_would_empty_the_list_is_refused_until_confirmed()
+    {
+        using var db = Open();
+        await ImportAsync(db, [Person("Ashby", "Miriam"), Person("Peacock", "Alvin")], Today);
+
+        var refused = await Assert.ThrowsAsync<ImportException>(() => ImportAsync(db, [], Later));
+        Assert.Contains("2 of the 2", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(2, await db.People.CountAsync(p => p.IsActive));
+        Assert.Equal(1, await db.ImportRuns.CountAsync());
+
+        await ImportAsync(db, [], Later, confirmed: true);
+        Assert.Equal(0, await db.People.CountAsync(p => p.IsActive));
     }
 
     public void Dispose()

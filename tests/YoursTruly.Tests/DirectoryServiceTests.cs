@@ -26,10 +26,13 @@ public sealed class DirectoryServiceTests : IDisposable
 
     /// <summary>Imports the way the app does — against whoever is already stored — so
     /// importing twice updates people rather than duplicating them.</summary>
-    private static async Task SeedAsync(AppDbContext db, params NormalizedPerson[] people)
+    private static Task SeedAsync(AppDbContext db, params NormalizedPerson[] people) =>
+        SeedAsync(db, confirmed: false, people);
+
+    private static async Task SeedAsync(AppDbContext db, bool confirmed, params NormalizedPerson[] people)
     {
         var existing = await DirectoryService.ExistingPeople(db).ToListAsync();
-        var plan = ImportPlanner.Plan(people, existing, Everything);
+        var plan = ImportPlanner.Plan(people, existing, Everything) with { DeactivationConfirmed = confirmed };
         await new ImportService(db).ApplyAsync(
             new ContactSheet([], [], 1, "seed.pdf", new string('a', 64)), plan, Everything, Today);
     }
@@ -347,8 +350,9 @@ public sealed class DirectoryServiceTests : IDisposable
         await SeedAsync(db, Person("Winslade", "Verity", phone: "555-0150"));
         Assert.Equal(PersonSource.Imported, (await db.People.SingleAsync()).Source);
 
-        // So a later file that drops her now means what it says.
-        await SeedAsync(db, Person("Ashgrove", "Adelaide"));
+        // So a later file that drops her now means what it says — once the user has
+        // confirmed it, since she is the whole of the list.
+        await SeedAsync(db, confirmed: true, Person("Ashgrove", "Adelaide"));
         Assert.False((await db.People.FirstAsync(p => p.LastName == "Winslade")).IsActive);
     }
 
