@@ -178,6 +178,28 @@ public sealed class SendingTests : IDisposable
         Assert.True(history.CanRetry);
     });
 
+    /// <summary>Something breaking part way is said plainly, without the exception's
+    /// words, and without the old promise that nothing would go out twice — pressing
+    /// Send again would send it to everybody again.</summary>
+    [Fact]
+    public Task A_send_that_breaks_off_points_at_the_rest_and_shows_no_exception() => With(async rig =>
+    {
+        rig.Email.Before = n => n == 1
+            ? throw new InvalidOperationException("socket 10054 at smtp.example.com for p1@example.com")
+            : Task.CompletedTask;
+        rig.Send.Body = "Practice is Friday.";
+
+        await rig.Send.SendCommand.ExecuteAsync(null);
+
+        Assert.Equal(SendEnd.BrokeOff, rig.Session.LastEnd);
+        Assert.True(rig.Session.ResultIsCrit);
+        Assert.StartsWith("The send stopped part way because something went wrong. 1 person has it.",
+            rig.Session.ResultLine, StringComparison.Ordinal);
+        Assert.Contains("Send to the rest", rig.Session.ResultLine, StringComparison.Ordinal);
+        Assert.DoesNotContain("10054", rig.Session.ResultLine, StringComparison.Ordinal);
+        Assert.DoesNotContain("will not go out twice", rig.Session.ResultLine, StringComparison.Ordinal);
+    });
+
     [Fact]
     public Task Closing_in_the_middle_of_a_send_asks_first() => With(async rig =>
     {

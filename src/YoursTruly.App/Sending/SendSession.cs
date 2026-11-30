@@ -130,6 +130,14 @@ public sealed partial class SendSession(
         {
             await RunAsync(request, _stop.Token);
         }
+        catch (Exception e)
+        {
+            // Before anything was written: the list would not open, or the settings
+            // would not load. Nobody was sent anything, and the screen says so.
+            Log.Failure("send.not-started", e);
+            (ResultLine, ResultTone) = SendResult.BrokeOff(null);
+            LastEnd = SendEnd.BrokeOff;
+        }
         finally
         {
             IsSending = false;
