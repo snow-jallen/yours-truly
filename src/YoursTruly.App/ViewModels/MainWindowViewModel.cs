@@ -206,6 +206,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
             databaseChanged: OnDatabaseChanged,
             clipboard: _clipboard,
             updates: _updates);
+        _people.Sending = _setup.Sending = Session.IsSending;
     }
 
     private void OnDatabaseChanged()
@@ -236,6 +237,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(CanSwitchList));
         OnPropertyChanged(nameof(SwitchListHint));
+        _people.Sending = _setup.Sending = Session.IsSending;
         CloseQuestion = CloseQuestionFor();
         if (!Session.IsSending)
         {

@@ -89,11 +89,13 @@
 
           <WrapPanel Orientation="Horizontal" ItemSpacing="9" LineSpacing="9">
             <Button Classes="primary" Content="Start a new list…" Command="{Binding NewDatabaseCommand}"
-                    IsVisible="{Binding CanBrowseForDatabase}"/>
+                    IsVisible="{Binding CanBrowseForDatabase}" IsEnabled="{Binding CanSwitchNow}"/>
             <Button Content="Open a list from a file…" Command="{Binding OpenDatabaseCommand}"
-                    IsVisible="{Binding CanBrowseForDatabase}"/>
+                    IsVisible="{Binding CanBrowseForDatabase}" IsEnabled="{Binding CanSwitchNow}"/>
             <Button Content="Back up this one" Command="{Binding BackUpNowCommand}" IsVisible="{Binding HasList}"/>
           </WrapPanel>
+          <TextBlock Classes="para" FontSize="12" Foreground="{DynamicResource Ink2}" IsVisible="{Binding Sending}"
+                     Text="Opening or starting another list waits until the send has finished."/>
           <TextBlock Classes="para status" Text="{Binding BackupStatus}" Foreground="{DynamicResource Ink2}"
                      IsVisible="{Binding BackupStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
 

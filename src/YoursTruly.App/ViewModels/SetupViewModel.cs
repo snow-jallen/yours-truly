@@ -609,7 +609,7 @@ public sealed partial class SetupViewModel : ObservableObject
          nameof(EmailFailed), nameof(TextOk), nameof(TextFailed), nameof(CallOk), nameof(CallFailed),
          nameof(RelayFailed), nameof(AreaCodeProblem), nameof(HasAreaCodeProblem), nameof(SettingsProblem),
          nameof(HasSettingsProblem), nameof(ConfirmingRemoval), nameof(RemovalStatus),
-         nameof(TextNormal), nameof(TextLarger), nameof(TextLargest),
+         nameof(TextNormal), nameof(TextLarger), nameof(TextLargest), nameof(Sending), nameof(CanSwitchNow),
          nameof(EmailStatus), nameof(TextStatus), nameof(CallStatus),
          nameof(BackupStatus), nameof(EmailBusy), nameof(TwilioBusy), nameof(EmailOk), nameof(TwilioOk),
          nameof(TwilioPurpose), nameof(TestTextLabel), nameof(TextRouteBlocked),
@@ -886,6 +886,14 @@ public sealed partial class SetupViewModel : ObservableObject
 
     public bool CanBrowseForDatabase => _databases is not null;
 
+    /// <summary>Set by the window while a send is running. Opening or starting another
+    /// list then waits, and says why, since it rebuilds every screen under the send.</summary>
+    [ObservableProperty] private bool _sending;
+
+    public bool CanSwitchNow => !Sending;
+
+    partial void OnSendingChanged(bool value) => OnPropertyChanged(nameof(CanSwitchNow));
+
     [RelayCommand]
     private Task OpenDatabaseAsync() => SwitchAsync(existing: true);
 
@@ -912,6 +920,11 @@ public sealed partial class SetupViewModel : ObservableObject
     private async Task SwitchAsync(bool existing)
     {
         if (_databases is null) return;
+        if (Sending)
+        {
+            BackupStatus = MainWindowViewModel.WaitForTheSend;
+            return;
+        }
 
         var path = existing ? await _databases.PickExistingAsync() : await _databases.PickNewAsync();
         if (path is null) return;
@@ -923,6 +936,11 @@ public sealed partial class SetupViewModel : ObservableObject
     /// open one — finding out afterwards would mean the app is already pointed at it.</summary>
     private async Task SwitchAsync(string path, string name, bool existing)
     {
+        if (Sending)
+        {
+            BackupStatus = MainWindowViewModel.WaitForTheSend;
+            return;
+        }
         if (string.Equals(path, _services.DatabasePath, StringComparison.Ordinal))
         {
             BackupStatus = "That is the list already open.";

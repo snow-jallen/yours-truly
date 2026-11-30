@@ -312,10 +312,23 @@ public sealed partial class PeopleViewModel(AppServices services, Func<Task>? im
     /// the list of people, not a place to go.</summary>
     public bool CanImport => importFile is not null;
 
+    /// <summary>Set by the window while a send is running. Importing then waits: it
+    /// opens the list it writes into, which would rebuild the screens under the send.</summary>
+    [ObservableProperty] private bool _sending;
+
+    public bool CanImportNow => !Sending;
+    public string? ImportHint => Sending ? MainWindowViewModel.WaitForTheSend : null;
+
+    partial void OnSendingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanImportNow));
+        OnPropertyChanged(nameof(ImportHint));
+    }
+
     [RelayCommand]
     private async Task ImportAsync()
     {
-        if (importFile is not null) await importFile();
+        if (importFile is not null && !Sending) await importFile();
     }
 
     public async Task LoadAsync()

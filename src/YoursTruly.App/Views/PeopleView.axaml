@@ -14,7 +14,8 @@
     </StackPanel>
     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
       <Button Content="Import a file…" Command="{Binding ImportCommand}"
-              IsVisible="{Binding CanImport}"/>
+              IsVisible="{Binding CanImport}" IsEnabled="{Binding CanImportNow}"
+              ToolTip.Tip="{Binding ImportHint}" ToolTip.ShowOnDisabled="True"/>
       <Button Name="AddButton" Classes="primary" Content="+ Add someone" Command="{Binding AddPersonCommand}"/>
     </StackPanel>
     </Grid>
