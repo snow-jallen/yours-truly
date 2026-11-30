@@ -2,8 +2,6 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <EnableDefaultAvaloniaItems>true</EnableDefaultAvaloniaItems>
-    <TargetFramework>net10.0</TargetFramework>
-    <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>../../assets/yourstruly.ico</ApplicationIcon>
     <!-- Only Version, and only as the default for a build from source. The release

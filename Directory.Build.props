@@ -7,4 +7,11 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
   </PropertyGroup>
+
+  <!-- On GitHub's runners only: paths baked into the build are normalised, so the same
+       source gives the same binaries wherever it was checked out. Not locally, where it
+       would point the debugger at paths that do not exist. -->
+  <PropertyGroup Condition="'$(GITHUB_ACTIONS)' == 'true'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+  </PropertyGroup>
 </Project>
