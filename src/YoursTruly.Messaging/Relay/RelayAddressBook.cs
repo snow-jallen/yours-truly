@@ -22,7 +22,7 @@ public static class RelayAddressBook
             {
                 var ip = unicast.Address;
                 if (ip.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(ip)) continue;
-                if (!NetworkScope.IsPrivate(ip)) continue;
+                if (!NetworkScope.IsPrivate(ip) && !NetworkScope.IsTailscale(ip)) continue;
                 found.Add(new RelayAddress($"http://{ip}:{port}", Describe(ip)));
             }
         }

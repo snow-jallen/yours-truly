@@ -1,12 +1,20 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text.Json;
+using YoursTruly.Core.Diagnostics;
 using YoursTruly.Core.Domain;
+using YoursTruly.Messaging.Mac;
 using YoursTruly.Messaging.Settings;
 using YoursTruly.Messaging.Twilio;
 
 namespace YoursTruly.Messaging.Relay;
+
+/// <summary>What a Mac said when asked whether it is there: the version it runs, whether
+/// it is paused, and how much of its allowance is left. <see cref="Message"/> is a
+/// sentence to show either way.</summary>
+public sealed record RelayStatus(
+    bool Ok, string Message, string? Version = null, bool Paused = false, int? HourLeft = null, int? DayLeft = null);
 
 /// <summary>Sends texts by asking Yours Truly on a Mac — one with "Let my other computers
 /// text through this Mac" switched on — to send them from that Mac's Messages app.
@@ -15,12 +23,19 @@ namespace YoursTruly.Messaging.Relay;
 /// reached over the network: so this works from Windows or Linux, or from home while
 /// the Mac is at the office. iMessages go from the Mac itself; texts to people without
 /// iMessage are relayed through the user's iPhone, which has to be on and online but
-/// need not be anywhere near the Mac.</summary>
-public sealed class RelayTextSender(HttpClient http, MacRelaySettings settings) : IMessageSender
+/// need not be anywhere near the Mac.
+///
+/// The key never goes on the wire. Each request is signed with it, and each answer has
+/// to come back signed with it too, or it is not believed — see
+/// <see cref="RelaySignature"/>.</summary>
+public sealed class RelayTextSender(HttpClient http, MacRelaySettings settings, TimeProvider? clock = null) : IMessageSender
 {
     /// <summary>How long one request may take. The Mac sends one text at a time and
-    /// leaves a short gap after each, so a request can wait behind another computer's.</summary>
-    public static readonly TimeSpan Patience = TimeSpan.FromMinutes(2);
+    /// leaves a few seconds after each, so a request can wait behind another computer's,
+    /// and Messages itself is given a minute.</summary>
+    public static readonly TimeSpan Patience = TimeSpan.FromMinutes(2.5);
+
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public Channel Channel => Channel.Text;
 
@@ -30,7 +45,7 @@ public sealed class RelayTextSender(HttpClient http, MacRelaySettings settings) 
         string address, OutgoingMessage message, CancellationToken cancellation = default)
     {
         if (!IsConfigured)
-            return SendOutcome.Failed(
+            return SendOutcome.Stopped(
                 "Yours Truly does not know where your Mac is yet. On the Mac, open Yours Truly's Setup, switch on “Let my other computers text through this Mac”, and copy the address and key it shows onto this computer's Setup screen.");
 
         if (!PhoneNumbers.IsDiallable(address))
@@ -39,35 +54,70 @@ public sealed class RelayTextSender(HttpClient http, MacRelaySettings settings) 
         var number = address.Trim();
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"{Root}{RelayProtocol.TextPath}")
-            {
-                Content = JsonContent.Create(new RelayTextRequest(number, message.Body)),
-            };
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", settings.Key.Trim());
+            var body = JsonSerializer.SerializeToUtf8Bytes(new RelayTextRequest(number, message.Body));
+            var reply = await AskAsync(HttpMethod.Post, RelayProtocol.TextPath, body, cancellation);
 
-            using var response = await http.SendAsync(request, cancellation);
-            var answer = await ReadAsync(response, cancellation);
+            if (reply.Signed && reply.Status == HttpStatusCode.OK && reply.Answer?.Sent == true)
+                return SendOutcome.Sent(null);
 
-            return response.StatusCode == HttpStatusCode.OK && answer?.Sent == true
-                ? SendOutcome.Sent(null)
-                : SendOutcome.Failed(Explain(response.StatusCode, answer, number));
+            return Failure(reply, number);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             throw;
         }
-        catch (TaskCanceledException)
+        catch (OperationCanceledException)
         {
             return SendOutcome.Failed(
                 $"Your Mac took too long to answer about {number}. It may still have sent it — look in Messages on the Mac before sending to this person again.");
         }
         catch (HttpRequestException)
         {
-            return SendOutcome.Failed(Unreachable);
+            return SendOutcome.Stopped(Unreachable);
         }
-        catch (Exception)
+        catch (Exception e)
         {
-            return SendOutcome.Failed(
+            Log.Failure("relay.ask", e);
+            return SendOutcome.Stopped(
+                $"Yours Truly could not reach your Mac at {settings.Address.Trim()}. Check the address on the Setup screen.");
+        }
+    }
+
+    /// <summary>Asks the Mac whether it is there, without sending anything: the version
+    /// it runs, whether it is paused, and how many more texts it will send this hour
+    /// and today.</summary>
+    public async Task<RelayStatus> PingAsync(CancellationToken cancellation = default)
+    {
+        if (!IsConfigured)
+            return new RelayStatus(false, "Fill in your Mac's address and key first, then try again.");
+
+        try
+        {
+            var reply = await AskAsync(HttpMethod.Get, RelayProtocol.PingPath, null, cancellation);
+            if (reply is { Signed: true, Status: HttpStatusCode.OK, Answer: { } a })
+            {
+                var paused = a.Paused == true;
+                return new RelayStatus(true,
+                    paused
+                        ? "Your Mac is there, but has paused texting for other computers. Click the Yours Truly icon in the Mac's menu bar and choose Resume."
+                        : $"Your Mac is there and will send {a.HourLeft} more texts this hour and {a.DayLeft} more today.",
+                    a.Version, paused, a.HourLeft, a.DayLeft);
+            }
+
+            return new RelayStatus(false, Failure(reply, number: null).Error!);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception e) when (e is OperationCanceledException or HttpRequestException)
+        {
+            return new RelayStatus(false, Unreachable);
+        }
+        catch (Exception e)
+        {
+            Log.Failure("relay.ping", e);
+            return new RelayStatus(false,
                 $"Yours Truly could not reach your Mac at {settings.Address.Trim()}. Check the address on the Setup screen.");
         }
     }
@@ -90,6 +140,157 @@ public sealed class RelayTextSender(HttpClient http, MacRelaySettings settings) 
             : CredentialCheck.Broken(outcome.Error ?? "Your Mac would not send the test message.");
     }
 
+    // --- one signed request, and its answer ---------------------------------------------
+
+    private sealed record Reply(HttpStatusCode Status, RelayAnswer? Answer, bool Signed, bool SaysSigned);
+
+    private async Task<Reply> AskAsync(HttpMethod method, string path, byte[]? body, CancellationToken cancellation)
+    {
+        using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        patience.CancelAfter(Patience);
+
+        var uri = new Uri($"{Root}{path}");
+        var time = _clock.GetUtcNow().ToUnixTimeSeconds();
+        var nonce = RelaySignature.NewNonce();
+
+        using var request = new HttpRequestMessage(method, uri);
+        if (body is not null)
+        {
+            request.Content = new ByteArrayContent(body);
+            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        }
+        request.Headers.Add(RelaySignature.TimeHeader, time.ToString(CultureInfo.InvariantCulture));
+        request.Headers.Add(RelaySignature.NonceHeader, nonce);
+        request.Headers.Add(RelaySignature.SignatureHeader,
+            RelaySignature.ForRequest(settings.Key, method.Method, uri.AbsolutePath, time, nonce, body ?? []));
+
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, patience.Token);
+        var bytes = await ReadAsync(response, patience.Token);
+
+        var saysSigned = response.Headers.TryGetValues(RelaySignature.SignatureHeader, out var signatures);
+        var signed = saysSigned
+            && bytes is not null
+            && response.Headers.TryGetValues(RelaySignature.TimeHeader, out var times)
+            && RelaySignature.TryReadTime(times.FirstOrDefault(), out var answeredAt)
+            && RelaySignature.Same(signatures!.FirstOrDefault(),
+                RelaySignature.ForAnswer(settings.Key, (int)response.StatusCode, answeredAt, nonce, bytes));
+
+        return new Reply(response.StatusCode, Parse(bytes), signed, saysSigned);
+    }
+
+    /// <summary>At most what the Mac ever sends, so a wrong address cannot pour a web
+    /// page into memory.</summary>
+    private static async Task<byte[]?> ReadAsync(HttpResponseMessage response, CancellationToken cancellation)
+    {
+        if (response.Content.Headers.ContentLength > RelayProtocol.LargestBody) return null;
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellation);
+        var buffer = new byte[RelayProtocol.LargestBody + 1];
+        var read = 0;
+        int got;
+        while (read < buffer.Length && (got = await stream.ReadAsync(buffer.AsMemory(read), cancellation)) > 0)
+            read += got;
+        return read > RelayProtocol.LargestBody ? null : buffer[..read];
+    }
+
+    private static RelayAnswer? Parse(byte[]? bytes)
+    {
+        if (bytes is null) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<RelayAnswer>(bytes);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    // --- what went wrong, in words -------------------------------------------------
+
+    /// <summary>Refusals the Mac makes before it knows whether the computer asking has
+    /// the right key — so when the key here is wrong, they cannot carry a signature this
+    /// computer can check. They are believed anyway, because none of them can make a
+    /// text look sent: the worst a pretender can do with them is say something false
+    /// about why nothing went.</summary>
+    private static readonly HashSet<string> BeforeTheKey = new(StringComparer.Ordinal)
+    {
+        RelayReasons.WrongKey, RelayReasons.LockedOut, RelayReasons.NotPrivate,
+        RelayReasons.BadRequest, RelayReasons.Busy,
+    };
+
+    private SendOutcome Failure(Reply reply, string? number)
+    {
+        var reason = reply.Answer?.Reason;
+
+        if (!reply.Signed)
+        {
+            if (reply.Answer is null)
+                return SendOutcome.Stopped(
+                    $"That address reached something, but not Yours Truly on a Mac. Check it matches what the Mac's Setup screen shows, including the port — usually {RelayProtocol.DefaultPort}.");
+
+            // A Mac from before signing says the key is wrong to a request that carries
+            // no key, and signs nothing.
+            if (!reply.SaysSigned && reason == RelayReasons.WrongKey)
+                return SendOutcome.Stopped(
+                    "Your Mac is running an older Yours Truly. Update Yours Truly on the Mac, then try again — both computers need the same version.");
+
+            if (reason is null || !BeforeTheKey.Contains(reason))
+            {
+                Log.Record("relay.unsigned", Log.Details(("status", (int)reply.Status), ("reason", reason)));
+                return SendOutcome.Stopped(
+                    $"Something at {settings.Address.Trim()} answered, but could not prove it was your Mac, so Yours Truly does not count this as sent. Check the address and key on the Setup screen. If both are right, look in Messages on the Mac before sending to this person again.");
+            }
+        }
+
+        return Explain(reply.Answer, number);
+    }
+
+    private static SendOutcome Explain(RelayAnswer? answer, string? number)
+    {
+        var to = number ?? "this person";
+        return answer?.Reason switch
+        {
+            RelayReasons.WrongKey => SendOutcome.Stopped(
+                "Your Mac did not accept the key. Copy it again from Setup on the Mac — it changes if somebody pressed “Make a new key” there."),
+            RelayReasons.LockedOut => SendOutcome.Stopped(
+                "Your Mac has stopped answering this computer for a few minutes after too many wrong keys. Check the key on the Setup screen, wait ten minutes, and try again."),
+            RelayReasons.NotPrivate => SendOutcome.Stopped(
+                "Your Mac only answers computers on its own network or on your Tailscale network, and this computer is neither — or it came through a proxy or tunnel, which the Mac does not trust. Join the same Wi-Fi as the Mac, or put both on Tailscale and use the Mac's Tailscale address."),
+            RelayReasons.Paused => SendOutcome.Stopped(
+                "Your Mac has paused texting for other computers. Click the Yours Truly icon in the Mac's menu bar and choose Resume."),
+            RelayReasons.Hour => SendOutcome.Stopped(
+                $"Your Mac has sent {answer.Limit} texts in the last hour, the most it allows, so it stopped here to keep your number from being flagged as spam. Send the rest in an hour."),
+            RelayReasons.Day => SendOutcome.Stopped(
+                $"Your Mac has sent {answer.Limit} texts today, the most it allows, so it stopped here to keep your number from being flagged as spam. Send the rest tomorrow."),
+            RelayReasons.Update => SendOutcome.Stopped(
+                "Your Mac and this computer are running different versions of Yours Truly. Update Yours Truly on both, then try again."),
+            RelayReasons.Clock => SendOutcome.Stopped(
+                "This computer's clock and your Mac's disagree by more than a minute, and the Mac refuses requests it cannot tell are fresh. Set both computers to set the time automatically, in their Date & Time settings, and try again."),
+            RelayReasons.Replay =>
+                SendOutcome.Failed($"Your Mac thought the request for {to} was a copy of an earlier one and sent nothing. Try again."),
+            RelayReasons.Busy =>
+                SendOutcome.Failed($"Your Mac was busy sending other texts and nothing was sent to {to}. Try again in a minute."),
+            RelayReasons.BadRequest => SendOutcome.Stopped(
+                "Your Mac did not understand the request. Update Yours Truly on both computers to the same version."),
+
+            MessagesReasons.NotAllowed => SendOutcome.Stopped(
+                "macOS on your Mac has not let Yours Truly control the Messages app yet. On the Mac, open System Settings, go to Privacy & Security, then Automation, find Yours Truly and switch on Messages. Then try again."),
+            MessagesReasons.NotRunning => SendOutcome.Stopped(
+                "The Messages app is not running on your Mac. Open Messages on the Mac, make sure you are signed in, and try again."),
+            MessagesReasons.NotAccepted => SendOutcome.Failed(
+                $"Messages on your Mac would not accept {to}. If that person has no iMessage, your iPhone has to be set up to forward text messages to the Mac — on the phone, Settings, Apps, Messages, Text Message Forwarding."),
+            MessagesReasons.NoAnswer => SendOutcome.Stopped(
+                $"Messages on your Mac did not answer within a minute, so the text to {to} may or may not have gone. Look in Messages on the Mac before sending to this person again, and restart Messages there if it seems stuck."),
+            MessagesReasons.NotAMac => SendOutcome.Stopped(
+                "The computer at that address is not a Mac, so it has no Messages app to send from. Check the address on the Setup screen."),
+            MessagesReasons.Refused =>
+                SendOutcome.Failed($"Messages on your Mac would not send to {to}. Look in Messages on the Mac for what went wrong, then try again."),
+
+            _ => SendOutcome.Failed($"Your Mac would not send to {to}. Update Yours Truly on both computers and try again."),
+        };
+    }
+
     /// <summary>The address as people paste it: spaces either side, a trailing slash, no
     /// http:// on the front, or no port — in which case it is the relay's usual one.</summary>
     private string Root
@@ -108,39 +309,4 @@ public sealed class RelayTextSender(HttpClient http, MacRelaySettings settings) 
 
     private string Unreachable =>
         $"Yours Truly could not reach your Mac at {settings.Address.Trim()}. Check the Mac is awake and logged in, that “Let my other computers text through this Mac” is still on in its Setup, and that this computer is on the same network or the same Tailscale network as the Mac.";
-
-    private static string Explain(HttpStatusCode status, RelayAnswer? answer, string number) => answer?.Reason switch
-    {
-        RelayReasons.WrongKey =>
-            "Your Mac did not accept the key. Copy it again from Setup on the Mac — it changes if somebody pressed “Make a new key” there.",
-        RelayReasons.LockedOut =>
-            "Your Mac has stopped answering this computer for a few minutes after too many wrong keys. Check the key on the Setup screen, wait ten minutes, and try again.",
-        RelayReasons.NotPrivate =>
-            "Your Mac only answers computers on its own network or on your Tailscale network, and this computer is neither. Join the same Wi-Fi as the Mac, or put both on Tailscale.",
-        RelayReasons.Paused =>
-            "Your Mac has paused texting for other computers. Click the Yours Truly icon in the Mac's menu bar and choose Resume.",
-        RelayReasons.Hour =>
-            $"Your Mac has sent {answer.Limit} texts in the last hour, the most it allows, so it stopped here to keep your number from being flagged as spam. Send the rest in an hour.",
-        RelayReasons.Day =>
-            $"Your Mac has sent {answer.Limit} texts today, the most it allows, so it stopped here to keep your number from being flagged as spam. Send the rest tomorrow.",
-        RelayReasons.BadRequest =>
-            "Your Mac did not understand the request. Update Yours Truly on both computers to the same version.",
-        _ when answer?.Sent == false && answer.Error is { Length: > 0 } said =>
-            $"Your Mac could not send to {number}. On the Mac: {said}",
-        _ => status == HttpStatusCode.NotFound || answer is null
-            ? $"That address reached something, but not Yours Truly on a Mac. Check it matches what the Mac's Setup screen shows, including the port — usually {RelayProtocol.DefaultPort}."
-            : $"Your Mac would not send to {number}. Update Yours Truly on both computers and try again.",
-    };
-
-    private static async Task<RelayAnswer?> ReadAsync(HttpResponseMessage response, CancellationToken cancellation)
-    {
-        try
-        {
-            return await response.Content.ReadFromJsonAsync<RelayAnswer>(cancellation);
-        }
-        catch (Exception e) when (e is JsonException or NotSupportedException or InvalidOperationException)
-        {
-            return null;
-        }
-    }
 }
