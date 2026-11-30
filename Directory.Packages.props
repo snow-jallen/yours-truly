@@ -1,0 +1,60 @@
+<Project>
+  <!-- Every package version in the solution, in one place. A project names a package;
+       this file says which version. Transitive pinning means a version here also wins
+       when the package arrives underneath something else, which is how a vulnerable
+       dependency of a dependency gets lifted without waiting for its parent. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <CentralPackageTransitivePinningEnabled>true</CentralPackageTransitivePinningEnabled>
+    <!-- packages.lock.json beside each project records exactly what was restored, down
+         to the hash. CI restores with locked mode, so a package that changed under the
+         same version, or a version nobody committed, fails the build instead of
+         shipping. -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+
+  <!-- Avalonia: every package in the family moves together. -->
+  <ItemGroup>
+    <PackageVersion Include="Avalonia" Version="12.1.2" />
+    <PackageVersion Include="Avalonia.Desktop" Version="12.1.2" />
+    <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.1.2" />
+    <PackageVersion Include="Avalonia.Fonts.Inter" Version="12.1.2" />
+    <PackageVersion Include="Avalonia.Headless" Version="12.1.2" />
+    <PackageVersion Include="Avalonia.Skia" Version="12.1.2" />
+    <PackageVersion Include="AvaloniaUI.DiagnosticsSupport" Version="2.2.3" />
+  </ItemGroup>
+
+  <!-- EF Core: keep in step with dotnet-ef in dotnet-tools.json. -->
+  <ItemGroup>
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.12" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.12" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageVersion Include="MailKit" Version="4.18.0" />
+    <PackageVersion Include="PdfPig" Version="0.1.16" />
+    <PackageVersion Include="System.Security.Cryptography.ProtectedData" Version="10.0.13" />
+    <PackageVersion Include="Twilio" Version="8.0.1" />
+    <!-- Velopack: keep in step with vpk in dotnet-tools.json. The tool that packs a
+         release and the library that reads it are one project's two halves. -->
+    <PackageVersion Include="Velopack" Version="1.2.0" />
+  </ItemGroup>
+
+  <!-- Not referenced directly by anything: MimeKit, under MailKit, asks for 10.0.0,
+       which has two denial-of-service advisories (GHSA-846f-f764-76mx,
+       GHSA-2fmv-rv2c-59x7). Transitive pinning lifts it to this version wherever it
+       turns up, until MimeKit asks for a patched one itself. -->
+  <ItemGroup>
+    <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="10.0.13" />
+  </ItemGroup>
+
+  <!-- Tests. xunit stays on v2; v3 is a different package with a different runner
+       model, and moving to it touches every test file. -->
+  <ItemGroup>
+    <PackageVersion Include="coverlet.collector" Version="6.0.4" />
+    <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageVersion Include="xunit" Version="2.9.3" />
+    <PackageVersion Include="xunit.runner.visualstudio" Version="3.1.4" />
+  </ItemGroup>
+</Project>
