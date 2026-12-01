@@ -3,7 +3,9 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Platform.Storage;
+using YoursTruly.App.Sending;
 using YoursTruly.App.ViewModels;
+using YoursTruly.Core.Diagnostics;
 
 namespace YoursTruly.App.Views;
 
@@ -14,17 +16,59 @@ public partial class MainWindow : Window, IFilePicker, IClipboardWriter, IDataba
     public MainWindow()
     {
         AvaloniaXamlLoader.Load(this);
+        FitToScreen();
+        ApplyScale();
+        Looks.ScaleChanged += ApplyScale;
+        Closed += (_, _) => Looks.ScaleChanged -= ApplyScale;
     }
 
-    public MainWindow(AppServices services, IUpdates? updates = null) : this()
+    /// <summary>1400 × 900 is more than a small laptop has. The first window takes at
+    /// most nine-tenths of the screen it opens on, so it is never born hanging off the
+    /// bottom with its own buttons out of reach.</summary>
+    private void FitToScreen()
     {
-        _model = new MainWindowViewModel(services, this, this, updates);
+        if (Screens?.Primary is not { } screen) return;
+        var area = screen.WorkingArea.Size.ToSize(screen.Scaling);
+        Width = Math.Max(MinWidth, Math.Min(Width, area.Width * 0.92));
+        Height = Math.Max(MinHeight, Math.Min(Height, area.Height * 0.92));
+    }
+
+    /// <summary>Draws everything at the text size chosen in Setup.</summary>
+    private void ApplyScale()
+    {
+        if (this.FindControl<LayoutTransformControl>("Scaler") is { } scaler)
+            scaler.LayoutTransform = Math.Abs(Looks.Scale - 1) < 0.001
+                ? null
+                : new Avalonia.Media.ScaleTransform(Looks.Scale, Looks.Scale);
+    }
+
+    public MainWindow(AppServices services, IUpdates? updates = null, SendSession? session = null) : this()
+    {
+        _model = new MainWindowViewModel(services, this, this, updates, session);
         DataContext = _model;
+        _model.CloseNow += () =>
+        {
+            _closingAnyway = true;
+            Close();
+        };
         _model.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(MainWindowViewModel.Current)) MarkRail();
         };
         FirstScreen = Show(m => m.OpenFirstScreenAsync());
+    }
+
+    /// <summary>Set once the user has chosen to stop a running send and close, so the
+    /// second Closing goes through.</summary>
+    private bool _closingAnyway;
+
+    /// <summary>Closing in the middle of a send cuts it off, so the window asks first —
+    /// in the window, not in a dialog box of the system's — and stays open until it
+    /// has an answer.</summary>
+    protected override void OnClosing(WindowClosingEventArgs e)
+    {
+        if (!_closingAnyway && _model is not null && !_model.MayClose()) e.Cancel = true;
+        base.OnClosing(e);
     }
 
     /// <summary>Finishes when the first screen has been chosen and loaded. Tests wait on
@@ -59,7 +103,12 @@ public partial class MainWindow : Window, IFilePicker, IClipboardWriter, IDataba
         {
             Title = "Choose a file of people",
             AllowMultiple = false,
-            FileTypeFilter = [new FilePickerFileType("PDF") { Patterns = ["*.pdf"] }],
+            FileTypeFilter =
+            [
+                new FilePickerFileType("A file of people") { Patterns = ["*.pdf", "*.csv", "*.xlsx", "*.tsv"] },
+                new FilePickerFileType("PDF") { Patterns = ["*.pdf"] },
+                new FilePickerFileType("Spreadsheet") { Patterns = ["*.csv", "*.xlsx", "*.tsv"] },
+            ],
         });
         return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
@@ -78,12 +127,14 @@ public partial class MainWindow : Window, IFilePicker, IClipboardWriter, IDataba
         return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
 
-    public async Task<string?> PickNewAsync()
+    public Task<string?> PickNewAsync() => PickNewAsync(IDatabasePicker.PlainName);
+
+    public async Task<string?> PickNewAsync(string suggestedName)
     {
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
             Title = "Where should the new list be kept?",
-            SuggestedFileName = "new-list.db",
+            SuggestedFileName = suggestedName,
             DefaultExtension = "db",
             FileTypeChoices = [AppDatabase],
             ShowOverwritePrompt = true,
@@ -115,7 +166,8 @@ public partial class MainWindow : Window, IFilePicker, IClipboardWriter, IDataba
         }
         catch (Exception failure)
         {
-            _model.Current = new ScreenFailedViewModel(failure.Message);
+            Log.Failure("screen.open", failure);
+            _model.Current = new ScreenFailedViewModel(ScreenFailedViewModel.Plain);
         }
     }
 }

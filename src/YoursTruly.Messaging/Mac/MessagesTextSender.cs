@@ -1,3 +1,4 @@
+using YoursTruly.Core.Diagnostics;
 using YoursTruly.Core.Domain;
 using YoursTruly.Messaging.Twilio;
 
@@ -11,17 +12,14 @@ namespace YoursTruly.Messaging.Mac;
 /// rather than somewhere they would have to remember to check.
 ///
 /// The cost is that a personal line is meant for person-to-person texting. Carriers
-/// watch for bursts, so this is for a ward or a committee, not for all 427 people.</summary>
-public sealed class MessagesTextSender(IAppleScriptRunner runner, TimeSpan? pause = null) : IMessageSender
+/// watch for bursts, so this is for a ward or a committee, not for all 427 people.
+///
+/// It leaves no gap of its own between texts. The gap belongs to the route, not to the
+/// sender: <c>BroadcastService</c> spaces texts on this route out (see
+/// <c>TextTransports.NeedsPacing</c>), and the Mac relay spaces out what it is asked to
+/// send. A pause here as well only made every send slower.</summary>
+public sealed class MessagesTextSender(IAppleScriptRunner runner) : IMessageSender
 {
-    /// <summary>A gap between messages. Messages drops them if pushed, and a burst from
-    /// a consumer line is what carrier spam filters are looking for.</summary>
-    private readonly TimeSpan _pause = pause ?? TimeSpan.FromSeconds(2);
-
-    /// <summary>Above this many recipients, a personal line is the wrong tool. the app
-    /// still sends, but the Send screen says so first.</summary>
-    public const int ComfortableBatch = 50;
-
     public Channel Channel => Channel.Text;
 
     public bool IsConfigured => runner.IsAvailable;
@@ -65,8 +63,7 @@ public sealed class MessagesTextSender(IAppleScriptRunner runner, TimeSpan? paus
         string address, OutgoingMessage message, CancellationToken cancellation = default)
     {
         if (!runner.IsAvailable)
-            return SendOutcome.Failed(
-                "Sending from the Messages app only works on a Mac. On Windows or Linux, use Twilio instead — the Setup screen has both.");
+            return SendOutcome.Stopped(OffAMac) with { Reason = MessagesReasons.NotAMac };
 
         if (!PhoneNumbers.IsDiallable(address))
             return SendOutcome.Failed(PhoneNumbers.Complaint(address));
@@ -74,10 +71,14 @@ public sealed class MessagesTextSender(IAppleScriptRunner runner, TimeSpan? paus
         try
         {
             var result = await runner.RunAsync(Script, [address.Trim(), message.Body], cancellation);
-            if (!result.Ok) return SendOutcome.Failed(Explain(result.Error, address));
-
-            // Let Messages settle before the next one.
-            if (_pause > TimeSpan.Zero) await Task.Delay(_pause, cancellation);
+            if (!result.Ok)
+            {
+                // What osascript said goes to the log, masked, and nowhere else: it is
+                // error numbers and AppleScript, and it can quote the number back.
+                Log.Record("messages.refused", Log.Details(
+                    ("exit", result.ExitCode), ("said", Redact.Failure(result.Error))));
+                return Explain(result.Error, address);
+            }
 
             // Messages reports nothing back, so there is no id to record and no way to
             // know it reached the network. "Sent" here means "handed to Messages".
@@ -87,20 +88,33 @@ public sealed class MessagesTextSender(IAppleScriptRunner runner, TimeSpan? paus
         {
             throw;
         }
+        catch (TimeoutException)
+        {
+            // Messages had the request when it stopped answering, so the text may have
+            // gone: not a failure, which "Try again" would send a second time.
+            return SendOutcome.Unknown(
+                $"Messages didn't answer within a minute, so the text to {address.Trim()} may or may not have gone. Look in Messages before sending to this person again, and quit and reopen Messages if it seems stuck.")
+                with { Reason = MessagesReasons.NoAnswer, StopsRoute = true };
+        }
         catch (Exception failure)
         {
-            return SendOutcome.Failed(
-                $"Yours Truly could not reach the Messages app. {failure.Message}");
+            Log.Failure("messages.run", failure);
+            return SendOutcome.Stopped(
+                "Yours Truly could not ask the Messages app to send. Restart the Mac and try again.")
+                with { Reason = MessagesReasons.Refused };
         }
     }
+
+    private const string OffAMac =
+        "Sending from the Messages app only works on a Mac. On Windows or Linux, choose another way on the Setup screen — through Yours Truly on a Mac, BlueBubbles, an Android phone, or Twilio.";
 
     public async Task<CredentialCheck> TestAsync(string address, CancellationToken cancellation = default)
     {
         if (!runner.IsAvailable)
-            return CredentialCheck.Broken("This only works on a Mac. Use Twilio for texting on Windows or Linux.");
+            return CredentialCheck.Broken(OffAMac);
 
         if (string.IsNullOrWhiteSpace(address))
-            return CredentialCheck.Broken("Add your own mobile number on the Setup screen so Yours Truly has somewhere to send the test.");
+            return CredentialCheck.Broken("Type your own mobile number into \u2018Your mobile\u2019 at the top of the Setup screen, so the test has somewhere to go.");
 
         var outcome = await SendAsync(
             address,
@@ -113,21 +127,30 @@ public sealed class MessagesTextSender(IAppleScriptRunner runner, TimeSpan? paus
     }
 
     /// <summary>Turns osascript's complaints into something to act on. The first one is
-    /// almost always what has happened the first time somebody presses the button.</summary>
-    private static string Explain(string stderr, string address)
+    /// almost always what has happened the first time somebody presses the button.
+    /// Nothing osascript said is passed on.</summary>
+    private static SendOutcome Explain(string stderr, string address)
     {
         if (stderr.Contains("Not authorized", StringComparison.OrdinalIgnoreCase)
             || stderr.Contains("-1743", StringComparison.Ordinal))
-            return "macOS has not let Yours Truly control the Messages app yet. Open System Settings, go to Privacy & Security, then Automation, find Yours Truly and switch on Messages. Then try again.";
+            return SendOutcome.Stopped(
+                "macOS has not let Yours Truly control the Messages app yet. Open System Settings, go to Privacy & Security, then Automation, find Yours Truly and switch on Messages. Then try again.")
+                with { Reason = MessagesReasons.NotAllowed };
 
         if (stderr.Contains("Application isn't running", StringComparison.OrdinalIgnoreCase)
             || stderr.Contains("-600", StringComparison.Ordinal))
-            return "The Messages app is not running. Open Messages, make sure you are signed in, and try again.";
+            return SendOutcome.Stopped(
+                "The Messages app is not running. Open Messages, make sure you are signed in, and try again.")
+                with { Reason = MessagesReasons.NotRunning };
 
         if (stderr.Contains("Invalid handle", StringComparison.OrdinalIgnoreCase)
             || stderr.Contains("can't get participant", StringComparison.OrdinalIgnoreCase))
-            return $"Messages would not accept {address}. If that person has no iMessage, your iPhone has to be set up to forward text messages to this Mac — on the phone, Settings, Apps, Messages, Text Message Forwarding.";
+            return SendOutcome.Failed(
+                $"Messages would not accept {address}. If that person has no iMessage, your iPhone has to be set up to forward text messages to this Mac — on the phone, Settings, Apps, Messages, Text Message Forwarding.")
+                with { Reason = MessagesReasons.NotAccepted };
 
-        return $"Messages refused to send to {address}. It said: {stderr}";
+        return SendOutcome.Failed(
+            $"Messages refused to send to {address}. Open Messages and look at your conversation with this person for what went wrong, then try again.")
+            with { Reason = MessagesReasons.Refused };
     }
 }

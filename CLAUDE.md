@@ -105,10 +105,9 @@ Notes never appear there. A note is nobody else's business.
   green button.
 - Rows carrying an address or a number but no name are **counted and shown**
   (`ImportPlan.Unnamed`), not silently dropped. Names are what a misread loses first.
-- **Do not add a reader for a layout.** The five files in
-  `tests/YoursTruly.Tests/Fixtures/layouts/` are fifteen people printed five ways and
-  none of them is taught to the reader; a sixth that fails means the general rule is
-  wrong. See docs/architecture.md.
+- **Do not add a reader for a layout.** The six files in `samples/` are fifteen
+  people printed six ways and none of them is taught to the reader; a seventh that
+  fails means the general rule is wrong. See docs/architecture.md.
 
 ## Sending rules
 
@@ -119,8 +118,10 @@ Notes never appear there. A note is nobody else's business.
   Mac texting for the user's other computers, run by a login item as `--relay`. It must
   never grow a way to read messages — that is the whole case for it over BlueBubbles,
   and it is why it needs no Full Disk Access. It answers only private and Tailscale
-  addresses (`NetworkScope`), only with the key, and within `SendAllowance`. Keep all
-  three checks ahead of anything that sends. `TextTransports
+  addresses and nothing that came through a proxy or tunnel (`NetworkScope`), only
+  requests freshly signed with the key, which never crosses the wire
+  (`RelaySignature`), and within `SendAllowance`. Keep all three checks ahead of
+  anything that sends. `TextTransports
   .NeedsPacing` is the one place that says so; `BroadcastService` takes it as
   `paceTexts` and defaults to true, so a route added later is protected until somebody
   decides otherwise.
@@ -195,6 +196,7 @@ stopped being taken while the test went on passing.
 
 ## Before committing
 
-`dotnet test` — about 420 tests, a few seconds. Warnings are errors.
+`dotnet test` — about a thousand tests, a few seconds, and nothing private needed:
+the tests that want a real export skip without one. Warnings are errors.
 Small commits, one concern each, imperative subject with a `feat:`/`fix:`/`docs:`/
 `refactor:` prefix; the body explains why.

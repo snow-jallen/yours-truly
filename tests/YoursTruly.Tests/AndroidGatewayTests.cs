@@ -83,12 +83,32 @@ public sealed class AndroidGatewayTests
     [Fact]
     public async Task A_phone_that_is_asleep_or_elsewhere_says_what_to_check()
     {
-        var phone = new StubPhone { Throws = new HttpRequestException("connection refused") };
+        var phone = new StubPhone { Throws = new HttpRequestException(HttpRequestError.ConnectionError, "connection refused") };
         var outcome = await Sender(phone).SendAsync("+14355550101", Message());
 
         Assert.Equal(SendStatus.Failed, outcome.Status);
         Assert.Contains("same Wi-Fi", outcome.Error!, StringComparison.Ordinal);
         Assert.Contains("its address changes", outcome.Error!, StringComparison.Ordinal);
+    }
+
+    public static TheoryData<Exception> LostAfterArriving => new()
+    {
+        new TaskCanceledException("timed out"),
+        new HttpRequestException(HttpRequestError.ResponseEnded, "the phone hung up"),
+    };
+
+    [Theory]
+    [MemberData(nameof(LostAfterArriving))]
+    public async Task A_phone_that_stops_answering_after_taking_the_request_may_have_sent_it(Exception lost)
+    {
+        var phone = new StubPhone { Throws = lost };
+        var outcome = await Sender(phone).SendAsync("+14355550101", Message());
+
+        // Not "failed": the phone may have queued it, and "Try again" would send it twice.
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
+        Assert.Contains("may", outcome.Error!, StringComparison.Ordinal);
+        Assert.Contains("before sending to this person again", outcome.Error!, StringComparison.Ordinal);
+        Assert.True(outcome.StopsRoute);
     }
 
     [Fact]
@@ -99,6 +119,57 @@ public sealed class AndroidGatewayTests
 
         Assert.Contains("did not accept the username and password", outcome.Error!, StringComparison.Ordinal);
         Assert.DoesNotContain("401", outcome.Error!, StringComparison.Ordinal);
+        Assert.True(outcome.StopsRoute);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.BadRequest)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    public async Task What_the_phone_said_stays_off_the_screen(HttpStatusCode status)
+    {
+        var phone = new StubPhone(status, """{"message":"ERR_SMS_QUEUE_FULL code 7731"}""");
+        var outcome = await Sender(phone).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.Contains("+14355550101", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("ERR_SMS", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("7731", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain(((int)status).ToString(), outcome.Error!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_failure_nothing_here_recognises_does_not_quote_the_exception()
+    {
+        var phone = new StubPhone { Throws = new InvalidOperationException("Handler did not return a response message") };
+        var outcome = await Sender(phone).SendAsync("+14355550101", Message());
+
+        Assert.DoesNotContain("Handler", outcome.Error!, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("http://203.0.113.9:8080")]
+    [InlineData("http://phone.example.com:8080")]
+    public async Task A_plain_http_address_off_the_home_network_is_never_sent_the_password(string address)
+    {
+        var phone = new StubPhone();
+        var outcome = await Sender(phone, Configured with { BaseUrl = address }).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.Contains("trusted home network", outcome.Error!, StringComparison.Ordinal);
+        Assert.True(outcome.StopsRoute);
+        Assert.Null(phone.Received);
+    }
+
+    [Theory]
+    [InlineData("http://100.84.1.5:8080")]
+    [InlineData("192.168.1.44:8080")]
+    [InlineData("https://phone.example.com")]
+    public async Task A_home_tailscale_or_https_address_is_fine(string address)
+    {
+        var phone = new StubPhone();
+        var outcome = await Sender(phone, Configured with { BaseUrl = address }).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Sent, outcome.Status);
     }
 
     [Fact]

@@ -16,29 +16,43 @@
       <StackPanel Margin="28,26,28,18" Spacing="0">
 
         <TextBlock Classes="h2" Text="Import a file of people"/>
-        <TextBlock Classes="lede" Margin="0,4,0,0" MaxWidth="820" HorizontalAlignment="Left"
-                   Text="Open a PDF with people's names, email addresses and phone numbers in it — a roster, a class list, a directory export. Yours Truly works out the columns, shows you what it made of them, and asks where to keep the list. Nothing is saved until you say."/>
+        <TextBlock Classes="lede" Margin="0,4,0,0" MaxWidth="820"
+                   Text="Open a PDF or a spreadsheet with people's names, email addresses and phone numbers in it — a roster, a class list, a directory export. Yours Truly works out the columns, shows you what it made of them, and asks where to keep the list. Nothing is saved until you say."/>
 
         <!-- Choose a file -->
         <Border Classes="drop" Margin="0,18,0,0" IsVisible="{Binding !HasFile}">
           <StackPanel Spacing="4" HorizontalAlignment="Center">
             <TextBlock Text="Open a file" FontSize="15" FontWeight="SemiBold"
                        HorizontalAlignment="Center" Foreground="{DynamicResource Ink}"/>
-            <TextBlock Text="A PDF. Anything with names and a way of reaching people." FontSize="12.5"
-                       HorizontalAlignment="Center" Foreground="{DynamicResource Ink3}"/>
-            <Button Classes="primary" Content="Choose a PDF…" Margin="0,12,0,0"
+            <TextBlock Text="A PDF, or a spreadsheet saved as .xlsx or .csv. Anything with names and a way of reaching people." FontSize="12.5"
+                       HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="520"
+                       Foreground="{DynamicResource Ink3}"/>
+            <Button Classes="primary" Content="Choose a file…" Margin="0,12,0,0"
                     HorizontalAlignment="Center"
                     Command="{Binding ChooseFileCommand}" IsEnabled="{Binding !Busy}"/>
+            <!-- A long PDF takes a while; there has to be a way out that is not closing the app. -->
+            <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" Margin="0,10,0,0"
+                        IsVisible="{Binding IsReading}">
+              <ProgressBar IsIndeterminate="True" Width="140" VerticalAlignment="Center"
+                           AutomationProperties.Name="Reading the file"/>
+              <Button Content="Stop reading" Padding="10,3" FontSize="12.5" Command="{Binding StopReadingCommand}"/>
+            </StackPanel>
           </StackPanel>
         </Border>
+
+        <!-- Before a file is open there is no action bar, so reading — and a failure to
+             read — is said right under the box that was used. Red only for a failure. -->
+        <TextBlock Classes="result" Classes.failed="{Binding Failed}" Margin="0,12,0,0"
+                   MaxWidth="760" HorizontalAlignment="Left"
+                   Text="{Binding Status}" IsVisible="{Binding !HasFile}"/>
 
         <StackPanel IsVisible="{Binding HasFile}" Spacing="0">
 
           <Border Classes="card" Margin="0,18,0,0" Padding="16,14">
-            <Grid ColumnDefinitions="*,Auto">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
               <StackPanel Grid.Column="0" Spacing="3">
                 <TextBlock Text="{Binding FileName}" FontWeight="SemiBold" FontSize="14"
-                           Foreground="{DynamicResource Ink}"/>
+                           TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Ink}"/>
                 <TextBlock Text="{Binding FileDetail}" Classes="mono" Foreground="{DynamicResource Ink3}"/>
               </StackPanel>
               <Button Grid.Column="1" Content="Choose another…" VerticalAlignment="Center"
@@ -47,8 +61,7 @@
           </Border>
 
           <Border Classes="notice caution" Margin="0,12,0,0" IsVisible="{Binding GuessedColumns}">
-            <TextBlock Text="{Binding ShapeNote}" FontSize="12.5" TextWrapping="Wrap" MaxWidth="760"
-                       Foreground="{DynamicResource Warn}"/>
+            <TextBlock Classes="para" Text="{Binding ShapeNote}" Foreground="{DynamicResource Ink}"/>
           </Border>
 
           <TextBlock Classes="eyebrow" Text="WHAT EACH COLUMN IS" Margin="0,20,0,9"/>
@@ -67,13 +80,15 @@
                   <DataTemplate x:DataType="vm:ColumnRow">
                     <Border Classes="row">
                       <Grid ColumnDefinitions="1.2*,2*,190">
-                        <TextBlock Grid.Column="0" Text="{Binding Heading}" FontWeight="SemiBold"
+                        <TextBlock Grid.Column="0" Text="{Binding Heading}" FontWeight="SemiBold" Margin="0,0,8,0"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Foreground="{DynamicResource Ink}"/>
-                        <TextBlock Grid.Column="1" Text="{Binding Sample}" Classes="mono" FontSize="12"
+                        <TextBlock Grid.Column="1" Text="{Binding Sample}" Classes="mono" FontSize="12" Margin="0,0,8,0"
                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding Sample}" AutomationProperties.HelpText="{Binding Sample}"
                                    Foreground="{DynamicResource Ink3}"/>
                         <ComboBox Grid.Column="2" Width="180" HorizontalAlignment="Left"
+                                  AutomationProperties.Name="{Binding ChoiceLabel}"
                                   ItemsSource="{Binding Choices}" SelectedItem="{Binding Choice}"/>
                       </Grid>
                     </Border>
@@ -86,28 +101,71 @@
           <StackPanel Margin="0,12,0,0" Spacing="8">
             <Border Classes="notice caution"
                     IsVisible="{Binding MappingProblem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-              <TextBlock Text="{Binding MappingProblem}" FontSize="12.5" TextWrapping="Wrap" MaxWidth="760"
-                         Foreground="{DynamicResource Warn}"/>
+              <TextBlock Classes="para alert" Text="{Binding MappingProblem}" Foreground="{DynamicResource Ink}"/>
             </Border>
 
             <!-- IsVisible on the Border, not on the TextBlock: on the TextBlock the box
                  still paints its background and padding, and you get an empty panel. -->
             <Border Classes="notice caution" IsVisible="{Binding HasNamelessNote}">
-              <TextBlock Text="{Binding NamelessNote}" FontSize="12.5" TextWrapping="Wrap" MaxWidth="760"
-                         Foreground="{DynamicResource Warn}"/>
+              <TextBlock Classes="para" Text="{Binding NamelessNote}" Foreground="{DynamicResource Ink}"/>
             </Border>
 
-            <TextBlock Text="{Binding GroupLine}" FontSize="12.5" TextWrapping="Wrap" MaxWidth="760"
-                       Foreground="{DynamicResource Ink2}"
+            <Border Classes="notice caution" IsVisible="{Binding HasAmbiguousNote}">
+              <TextBlock Classes="para" Text="{Binding AmbiguousNote}" Foreground="{DynamicResource Ink}"/>
+            </Border>
+
+            <!-- Shown, never acted on: the user knows whether Jane Smith married. -->
+            <Border Classes="notice info" IsVisible="{Binding HasRenameNotes}">
+              <StackPanel Spacing="4">
+                <ItemsControl ItemsSource="{Binding RenameNotes}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <TextBlock Classes="para" Text="{Binding}" Foreground="{DynamicResource Ink}"/>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Classes="para" FontSize="12" Foreground="{DynamicResource Ink2}"
+                           Text="They are imported as somebody new. If it is one person, edit them on People afterwards."/>
+              </StackPanel>
+            </Border>
+
+            <ItemsControl ItemsSource="{Binding ReadNotes}" IsVisible="{Binding HasReadNotes}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                  <TextBlock Classes="para" Text="{Binding}" Foreground="{DynamicResource Ink2}" Margin="0,0,0,3"/>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <TextBlock Classes="para" Text="{Binding GroupLine}" Foreground="{DynamicResource Ink2}"
                        IsVisible="{Binding GroupLine, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
 
-            <CheckBox IsChecked="{Binding MarkMissingInactive}" IsVisible="{Binding IsReady}"
+            <CheckBox IsChecked="{Binding MarkMissingInactive}" IsVisible="{Binding HasTarget}"
                       Content="Mark anyone missing from this file as no longer listed"/>
+
+            <!-- Most of the list missing is more often the wrong file than a real
+                 departure, so it is a question before it is an import. -->
+            <Border Classes="notice privacy" IsVisible="{Binding AskingAboutDeactivation}">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="para alert" FontWeight="SemiBold" Text="{Binding DeactivationQuestion}"
+                           Foreground="{DynamicResource Ink}"/>
+                <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8"
+                           IsVisible="{Binding !DeactivationConfirmed}">
+                  <Button Classes="danger" Content="Yes, mark them no longer listed"
+                          Command="{Binding ConfirmDeactivationCommand}"/>
+                  <Button Content="No — it's a second list, leave them alone"
+                          Command="{Binding LeaveThemAloneCommand}"/>
+                </WrapPanel>
+                <TextBlock Classes="para status" FontSize="12" Foreground="{DynamicResource Ink2}"
+                           IsVisible="{Binding DeactivationConfirmed}"
+                           Text="They will be marked no longer listed. Nothing is deleted, and anybody who turns up in a later file comes back."/>
+              </StackPanel>
+            </Border>
           </StackPanel>
 
           <!-- What this file would change -->
           <Border Classes="card" Padding="0" ClipToBounds="True" Margin="0,16,0,0"
-                  IsVisible="{Binding IsReady}">
+                  IsVisible="{Binding HasTarget}">
             <Grid RowDefinitions="Auto,Auto,Auto,Auto">
               <Grid Grid.Row="0" ColumnDefinitions="*,*,*,*,*">
                 <StackPanel Grid.Column="0" Margin="15,12">
@@ -120,14 +178,20 @@
                              Foreground="{DynamicResource Good}"/>
                   <TextBlock Text="New people" FontSize="11.5" Foreground="{DynamicResource Ink3}"/>
                 </StackPanel>
+                <!-- An update is ordinary news, not a warning, so it is the accent's ink
+                     rather than amber. -->
                 <StackPanel Grid.Column="2" Margin="15,12">
                   <TextBlock Text="{Binding Updated}" FontSize="23" FontWeight="Medium"
-                             Foreground="{DynamicResource Warn}"/>
+                             Foreground="{DynamicResource AccentInk}"/>
                   <TextBlock Text="Updated" FontSize="11.5" Foreground="{DynamicResource Ink3}"/>
                 </StackPanel>
                 <StackPanel Grid.Column="3" Margin="15,12">
-                  <TextBlock Text="{Binding Deactivated}" FontSize="23" FontWeight="Medium"
-                             Foreground="{DynamicResource Crit}"/>
+                  <Panel>
+                    <TextBlock Text="{Binding Deactivated}" FontSize="23" FontWeight="Medium"
+                               IsVisible="{Binding AnyDeactivated}" Foreground="{DynamicResource Crit}"/>
+                    <TextBlock Text="{Binding Deactivated}" FontSize="23" FontWeight="Medium"
+                               IsVisible="{Binding !AnyDeactivated}" Foreground="{DynamicResource Ink}"/>
+                  </Panel>
                   <TextBlock Text="No longer listed" FontSize="11.5" Foreground="{DynamicResource Ink3}"/>
                 </StackPanel>
                 <StackPanel Grid.Column="4" Margin="15,12">
@@ -140,7 +204,7 @@
               <TextBlock Grid.Row="1" Classes="eyebrow" Text="EVERY CHANGE" Margin="14,4,14,8"/>
               <Border Grid.Row="2" Background="{DynamicResource Surface2}" BorderBrush="{DynamicResource Line}"
                       BorderThickness="0,1,0,1" Padding="14,9">
-                <Grid ColumnDefinitions="110,240,*">
+                <Grid ColumnDefinitions="110,2*,3*">
                   <TextBlock Grid.Column="0" Classes="colhead" Text="CHANGE"/>
                   <TextBlock Grid.Column="1" Classes="colhead" Text="NAME"/>
                   <TextBlock Grid.Column="2" Classes="colhead" Text="WHAT'S DIFFERENT"/>
@@ -156,17 +220,17 @@
                   <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="vm:ChangeRow">
                       <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="14,8">
-                        <Grid ColumnDefinitions="110,240,*">
+                        <Grid ColumnDefinitions="110,2*,3*">
                           <Panel Grid.Column="0" HorizontalAlignment="Left">
                             <Border Background="{DynamicResource GoodSoft}" CornerRadius="20" Padding="8,2"
                                     IsVisible="{Binding IsAdded}">
                               <TextBlock Text="New" FontSize="11.5" FontWeight="SemiBold"
                                          Foreground="{DynamicResource Good}"/>
                             </Border>
-                            <Border Background="{DynamicResource WarnSoft}" CornerRadius="20" Padding="8,2"
+                            <Border Background="{DynamicResource AccentSoft}" CornerRadius="20" Padding="8,2"
                                     IsVisible="{Binding IsUpdated}">
                               <TextBlock Text="Updated" FontSize="11.5" FontWeight="SemiBold"
-                                         Foreground="{DynamicResource Warn}"/>
+                                         Foreground="{DynamicResource AccentInk}"/>
                             </Border>
                             <Border Background="{DynamicResource CritSoft}" CornerRadius="20" Padding="8,2"
                                     IsVisible="{Binding IsGone}">
@@ -179,9 +243,10 @@
                                          Foreground="{DynamicResource AccentInk}"/>
                             </Border>
                           </Panel>
-                          <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="SemiBold"
+                          <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="SemiBold" Margin="0,0,8,0"
                                      Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis"/>
                           <TextBlock Grid.Column="2" Text="{Binding Detail}" FontSize="12.5"
+                                     ToolTip.Tip="{Binding Detail}" AutomationProperties.HelpText="{Binding Detail}"
                                      Foreground="{DynamicResource Ink2}" TextTrimming="CharacterEllipsis"/>
                         </Grid>
                       </Border>
@@ -199,6 +264,7 @@
             <StackPanel Spacing="8">
               <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                 <ComboBox Grid.Column="0" HorizontalAlignment="Stretch"
+                          AutomationProperties.Name="Save these people into"
                           PlaceholderText="Choose a list, or start one"
                           ItemsSource="{Binding Targets}" SelectedItem="{Binding Target}"/>
                 <Button Grid.Column="1" Content="New list…" Command="{Binding NewListCommand}"/>
@@ -207,12 +273,10 @@
               <TextBlock Text="{Binding TargetPath}" Classes="mono" FontSize="11.5"
                          Foreground="{DynamicResource Ink3}" TextWrapping="Wrap"
                          IsVisible="{Binding HasTarget}"/>
-              <TextBlock FontSize="12.5" TextWrapping="Wrap" MaxWidth="760"
-                         Foreground="{DynamicResource Warn}"
+              <TextBlock Classes="para" Foreground="{DynamicResource Warn}"
                          IsVisible="{Binding HasNoTargets}"
                          Text="There is nowhere to put these people yet. Press “New list…” and choose where to keep the list — it is your file, and it goes wherever you want it."/>
-              <TextBlock FontSize="12" TextWrapping="Wrap" MaxWidth="760"
-                         Foreground="{DynamicResource Ink3}"
+              <TextBlock Classes="para" FontSize="12" Foreground="{DynamicResource Ink3}"
                          Text="An updated version of the same list goes back into the file it came from. A different set of people belongs in a file of its own, so importing one can never mark the other as gone."/>
             </StackPanel>
           </Border>
@@ -225,19 +289,15 @@
     <Border Grid.Row="1" Background="{DynamicResource Surface2}"
             BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0"
             Padding="28,14" IsVisible="{Binding HasFile}">
-      <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-        <Button Classes="primary" Content="Import these people"
+      <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="12">
+        <Button Grid.Column="0" Classes="primary" Content="Import these people"
                 Command="{Binding ApplyCommand}" IsEnabled="{Binding IsReady}"/>
-        <Button Content="Cancel" Command="{Binding CancelCommand}" IsEnabled="{Binding !Busy}"/>
-        <TextBlock Text="{Binding Status}" FontSize="12.5" VerticalAlignment="Center"
-                   TextWrapping="Wrap" MaxWidth="700" Foreground="{DynamicResource Ink2}"/>
-      </StackPanel>
+        <Button Grid.Column="1" Content="Cancel" Command="{Binding CancelCommand}" IsEnabled="{Binding !Busy}"
+                IsCancel="{Binding HasFile}"/>
+        <TextBlock Grid.Column="2" Classes="result" Classes.failed="{Binding Failed}" Text="{Binding Status}"
+                   VerticalAlignment="Center"/>
+      </Grid>
     </Border>
 
-    <!-- Before a file is open there is no action bar, so a failure to read one needs
-         somewhere of its own to be said. -->
-    <TextBlock Grid.Row="1" Margin="28,0,28,20" FontSize="12.5" TextWrapping="Wrap" MaxWidth="760"
-               Text="{Binding Status}" Foreground="{DynamicResource Crit}"
-               IsVisible="{Binding !HasFile}"/>
   </Grid>
 </UserControl>

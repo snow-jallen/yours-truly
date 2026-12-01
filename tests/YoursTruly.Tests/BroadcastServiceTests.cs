@@ -147,7 +147,9 @@ public sealed class BroadcastServiceTests : IDisposable
         {
             await PersonAsync(db, "One"), await PersonAsync(db, "Two"), await PersonAsync(db, "Three"),
         };
-        var progress = new Progress<BroadcastProgress>(p => { if (p.Done == 2) stop.Cancel(); });
+        // Reported on the spot, not through Progress<T>: that posts to the thread pool,
+        // and under load the third send could finish before the stop arrived.
+        var progress = new StopAfter(2, stop);
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => service.SendAsync("Dinner", "Friday", "Everyone (3)", people, progress, cancellation: stop.Token));
@@ -311,11 +313,265 @@ public sealed class BroadcastServiceTests : IDisposable
             service.SendAsync("", "Friday", "Everyone (2)", people, cancellation: stop.Token));
 
         Assert.Single(text.SentTo);
-        Assert.Equal(DeliveryStatus.Sent, Assert.Single(db.MessageDeliveries.AsNoTracking()).Status);
+        var deliveries = await db.MessageDeliveries.AsNoTracking().ToListAsync();
+        Assert.Equal(DeliveryStatus.Sent, deliveries.Single(d => d.PersonId == people[0].Id).Status);
+        // And the one it never reached is on record as not sent, rather than missing.
+        Assert.Equal(DeliveryStatus.Skipped, deliveries.Single(d => d.PersonId == people[1].Id).Status);
+    }
+
+    /// <summary>A sender whose answers, and whose side effects, the test decides.</summary>
+    private sealed class ScriptedSender(Channel channel, Func<int, SendOutcome>? answer = null) : IMessageSender
+    {
+        public List<string> SentTo { get; } = [];
+        public Channel Channel { get; } = channel;
+        public bool IsConfigured { get; init; } = true;
+        public Action<int>? During { get; init; }
+
+        public Task<SendOutcome> SendAsync(string address, OutgoingMessage message, CancellationToken ct)
+        {
+            SentTo.Add(address);
+            During?.Invoke(SentTo.Count);
+            return Task.FromResult(answer?.Invoke(SentTo.Count) ?? SendOutcome.Sent("ID" + SentTo.Count));
+        }
+
+        public Task<CredentialCheck> TestAsync(string address, CancellationToken ct) =>
+            Task.FromResult(CredentialCheck.Working("fine"));
+    }
+
+    [Fact]
+    public async Task Each_message_is_written_down_before_it_is_handed_to_the_sender()
+    {
+        // If the app dies while a message is with the provider, the message may well
+        // have gone. With nothing on record, a follow-up would send it again.
+        using var db = Open();
+        var seen = new List<DeliveryStatus>();
+        var email = new ScriptedSender(Channel.Email)
+        {
+            During = _ =>
+            {
+                using var other = AppDatabase.Open(_path);
+                seen.AddRange(other.MessageDeliveries.Select(d => d.Status));
+            },
+        };
+        var service = new BroadcastService(db, new Dictionary<Channel, IMessageSender> { [Channel.Email] = email }, NoWait);
+
+        await service.SendAsync("Dinner", "Friday", "Everyone (1)", [await PersonAsync(db, "Mail")]);
+
+        Assert.Equal([DeliveryStatus.Pending], seen);
+        Assert.Equal(DeliveryStatus.Sent, (await db.MessageDeliveries.AsNoTracking().SingleAsync()).Status);
+    }
+
+    [Fact]
+    public async Task A_send_that_dies_with_a_message_in_flight_leaves_it_as_may_have_been_sent()
+    {
+        using var db = Open();
+        var email = new ScriptedSender(Channel.Email, _ => throw new InvalidOperationException("the network went away"));
+        var service = new BroadcastService(db, new Dictionary<Channel, IMessageSender> { [Channel.Email] = email }, NoWait);
+
+        var mail = await PersonAsync(db, "Mail");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            service.SendAsync("Dinner", "Friday", "Everyone (1)", [mail]));
+
+        await using var fresh = AppDatabase.Open(_path);
+        var delivery = await fresh.MessageDeliveries.SingleAsync();
+        Assert.Equal(DeliveryStatus.Pending, delivery.Status);
+        Assert.Null((await fresh.MessageBatches.SingleAsync()).SentAt);
+
+        var listed = Assert.Single(await new MessageLogService(fresh).RecentAsync());
+        Assert.True(listed.Interrupted);
+        Assert.Equal(1, listed.MaybeSent);
+        Assert.Contains("may have been sent", listed.Outcome, StringComparison.Ordinal);
+
+        // A follow-up is told about them separately, rather than as "has it" or "does not".
+        var earlier = await new MessageLogService(fresh).EarlierSendAsync(listed.Id);
+        Assert.Empty(earlier!.AlreadyReceived);
+        Assert.Equal([mail.Id], earlier.MaybeReceived);
+        Assert.Equal([listed.Id], await new MessageLogService(fresh).InterruptedAsync());
+    }
+
+    [Fact]
+    public async Task A_sender_that_cannot_tell_whether_it_went_leaves_it_as_may_have_been_sent()
+    {
+        using var db = Open();
+        const string said = "Your Mac took too long to answer. It may still have sent it.";
+        var text = new ScriptedSender(Channel.Text, _ => SendOutcome.Unknown(said));
+        var service = new BroadcastService(db, new Dictionary<Channel, IMessageSender> { [Channel.Text] = text }, NoWait);
+
+        var first = await PersonAsync(db, "One", Channel.Text);
+        var second = await PersonAsync(db, "Two", Channel.Text);
+        await service.SendAsync("", "Friday", "Everyone (2)", [first, second]);
+
+        // Not a failure, and not a reason to stop: the next person is still sent to.
+        Assert.Equal(2, text.SentTo.Count);
+        var deliveries = await db.MessageDeliveries.AsNoTracking().ToListAsync();
+        Assert.All(deliveries, d =>
+        {
+            Assert.Equal(DeliveryStatus.Pending, d.Status);
+            Assert.Equal(said, d.Error);
+        });
+
+        var log = new MessageLogService(db);
+        var listed = Assert.Single(await log.RecentAsync());
+        Assert.False(listed.Interrupted);
+        Assert.Equal(0, listed.Failed);
+        Assert.Equal(2, listed.MaybeSent);
+        Assert.Equal(0, listed.PeopleMissed);
+        Assert.Equal("", listed.RetryLabel);
+
+        var earlier = await log.EarlierSendAsync(listed.Id);
+        Assert.Empty(earlier!.Missed);
+        Assert.Equal(2, earlier.MaybeReceived.Count);
+    }
+
+    [Fact]
+    public async Task A_sender_unsure_whether_it_went_can_still_stop_the_route()
+    {
+        using var db = Open();
+        var text = new ScriptedSender(Channel.Text,
+            _ => SendOutcome.Unknown("Messages didn't answer within a minute.") with { StopsRoute = true });
+        var service = new BroadcastService(db, new Dictionary<Channel, IMessageSender> { [Channel.Text] = text }, NoWait);
+
+        await service.SendAsync("", "Friday", "Everyone (2)",
+            [await PersonAsync(db, "One", Channel.Text), await PersonAsync(db, "Two", Channel.Text)]);
+
+        Assert.Single(text.SentTo);
+        var statuses = (await db.MessageDeliveries.AsNoTracking().ToListAsync()).Select(d => d.Status).Order();
+        Assert.Equal([DeliveryStatus.Pending, DeliveryStatus.Skipped], statuses);
+    }
+
+    [Fact]
+    public async Task Stopping_while_a_message_is_with_the_sender_keeps_it_on_record()
+    {
+        using var db = Open();
+        using var stop = new CancellationTokenSource();
+        var email = new ScriptedSender(Channel.Email, _ =>
+        {
+            stop.Cancel();
+            throw new OperationCanceledException(stop.Token);
+        });
+        var service = new BroadcastService(db, new Dictionary<Channel, IMessageSender> { [Channel.Email] = email }, NoWait);
+
+        var mail = await PersonAsync(db, "Mail");
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.SendAsync("Dinner", "Friday", "Everyone (1)", [mail], cancellation: stop.Token));
+
+        var delivery = await db.MessageDeliveries.AsNoTracking().SingleAsync();
+        Assert.Equal(DeliveryStatus.Pending, delivery.Status);
+        Assert.Contains("may", delivery.Error!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task People_a_stopped_send_never_reached_are_on_record_as_not_sent()
+    {
+        using var db = Open();
+        using var stop = new CancellationTokenSource();
+        var email = new ScriptedSender(Channel.Email) { During = n => { if (n == 1) stop.Cancel(); } };
+        var service = new BroadcastService(db, new Dictionary<Channel, IMessageSender> { [Channel.Email] = email }, NoWait);
+        var people = new[] { await PersonAsync(db, "One"), await PersonAsync(db, "Two"), await PersonAsync(db, "Three") };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.SendAsync("Dinner", "Friday", "Everyone (3)", people, cancellation: stop.Token));
+
+        var deliveries = await db.MessageDeliveries.AsNoTracking().ToListAsync();
+        Assert.Single(email.SentTo);
+        Assert.Equal(DeliveryStatus.Sent, deliveries.Single(d => d.PersonId == people[0].Id).Status);
+        Assert.All(deliveries.Where(d => d.PersonId != people[0].Id), d =>
+        {
+            Assert.Equal(DeliveryStatus.Skipped, d.Status);
+            Assert.Contains("stopped", d.Error!, StringComparison.Ordinal);
+        });
+        Assert.Equal(3, deliveries.Count);
+        Assert.Null((await db.MessageBatches.AsNoTracking().SingleAsync()).SentAt);
+    }
+
+    [Fact]
+    public async Task A_failure_of_the_whole_route_stops_that_channel_and_not_the_others()
+    {
+        using var db = Open();
+        var clock = new Stopwatch();
+        var email = new ScriptedSender(Channel.Email,
+            _ => SendOutcome.Stopped("Gmail turned down the app password. Make a new one and put it in Setup."));
+        var text = new ScriptedSender(Channel.Text);
+        var service = new BroadcastService(db,
+            new Dictionary<Channel, IMessageSender> { [Channel.Email] = email, [Channel.Text] = text }, clock.Wait);
+
+        var mail = new List<Recipient>();
+        for (var i = 0; i < 4; i++) mail.Add(await PersonAsync(db, $"Mail{i}"));
+        var texts = new[] { await PersonAsync(db, "Text1", Channel.Text), await PersonAsync(db, "Text2", Channel.Text) };
+
+        await service.SendAsync("Dinner", "Friday", "Everyone (6)", [.. mail, .. texts]);
+
+        Assert.Single(email.SentTo);
+        Assert.Equal(2, text.SentTo.Count);
+        var deliveries = await db.MessageDeliveries.AsNoTracking().Where(d => d.Channel == Channel.Email).ToListAsync();
+        Assert.Single(deliveries, d => d.Status == DeliveryStatus.Failed);
+        Assert.All(deliveries.Where(d => d.Status != DeliveryStatus.Failed), d =>
+        {
+            Assert.Equal(DeliveryStatus.Skipped, d.Status);
+            Assert.Contains("Gmail turned down the app password", d.Error!, StringComparison.Ordinal);
+        });
+        // One pause, between the two texts that really went; none for the e-mails skipped.
+        Assert.Single(clock.Gaps);
+    }
+
+    [Fact]
+    public async Task A_route_that_is_not_set_up_sends_nothing_and_waits_for_nothing()
+    {
+        using var db = Open();
+        var clock = new Stopwatch();
+        var text = new ScriptedSender(Channel.Text) { IsConfigured = false };
+        var service = new BroadcastService(db, new Dictionary<Channel, IMessageSender> { [Channel.Text] = text }, clock.Wait);
+
+        await service.SendAsync("", "Friday", "Everyone (3)",
+            [await PersonAsync(db, "A", Channel.Text), await PersonAsync(db, "B", Channel.Text), await PersonAsync(db, "C", Channel.Text)]);
+
+        Assert.Empty(text.SentTo);
+        Assert.Empty(clock.Gaps);
+        Assert.All(await db.MessageDeliveries.AsNoTracking().ToListAsync(), d =>
+        {
+            Assert.Equal(DeliveryStatus.Skipped, d.Status);
+            Assert.Contains("not set up", d.Error!, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public async Task Before_sending_the_screen_can_find_out_which_channels_are_not_set_up()
+    {
+        using var db = Open();
+        var service = new BroadcastService(db, new Dictionary<Channel, IMessageSender>
+        {
+            [Channel.Email] = new ScriptedSender(Channel.Email) { IsConfigured = false },
+            [Channel.Text] = new ScriptedSender(Channel.Text),
+        }, NoWait);
+
+        var people = new List<Recipient>();
+        for (var i = 0; i < 3; i++) people.Add(await PersonAsync(db, $"Mail{i}"));
+        people.Add(await PersonAsync(db, "Text", Channel.Text));
+        people.Add(await PersonAsync(db, "NoEmail", Channel.Email, email: null));
+        people.Add(await PersonAsync(db, "Call", Channel.Voice));
+
+        var missing = service.NotSetUp(people);
+
+        Assert.Equal(2, missing.Count);
+        var email = missing.Single(m => m.Channel == Channel.Email);
+        Assert.Equal(3, email.Messages);
+        Assert.Equal("Email isn’t set up yet, and 3 of these messages go by email. Set it up in Setup, or leave those people out.", email.Message);
+        Assert.Equal(1, missing.Single(m => m.Channel == Channel.Voice).Messages);
+
+        // Sending them all one way asks about that way only.
+        Assert.Empty(service.NotSetUp(people, via: Channel.Text));
     }
 
     /// <summary>Progress&lt;T&gt; posts to a synchronization context, so its reports can
     /// arrive after the send has returned. This one records them as they happen.</summary>
+    private sealed class StopAfter(int done, CancellationTokenSource stop) : IProgress<BroadcastProgress>
+    {
+        public void Report(BroadcastProgress value)
+        {
+            if (value.Done == done) stop.Cancel();
+        }
+    }
+
     private sealed class SynchronousProgress(List<BroadcastProgress> into) : IProgress<BroadcastProgress>
     {
         public void Report(BroadcastProgress value) => into.Add(value);

@@ -54,8 +54,13 @@ public sealed class GroupService(AppDbContext db)
         }
 
         await db.SaveChangesAsync(cancellation);
-        var summary = (await ListAsync(cancellation)).Single(g => g.Id == group.Id);
-        return new GroupSaved(summary, created, added);
+
+        // Counted for this one group, not by listing every group: an import saves one
+        // group per distinct value in its group column, and listing them all each time
+        // made that quadratic.
+        var members = await db.GroupMembers
+            .CountAsync(m => m.GroupId == group.Id && m.Person!.IsActive, cancellation);
+        return new GroupSaved(new GroupSummary(group.Id, group.Name, members), created, added);
     }
 
     /// <summary>Adds these people to a group; anyone already in it is left alone.

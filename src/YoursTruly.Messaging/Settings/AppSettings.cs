@@ -14,6 +14,10 @@ public sealed record EmailSettings
     public int Port { get; init; } = 587;
 
     public bool IsComplete => Address.Length > 0 && AppPassword.Length > 0 && Host.Length > 0;
+
+    /// <summary>Never the password: a record prints every property, and a settings
+    /// object that ends up in a log or an error message must not take it along.</summary>
+    public override string ToString() => "EmailSettings { (not shown: holds a password) }";
 }
 
 public sealed record TwilioSettings
@@ -41,10 +45,14 @@ public sealed record TwilioSettings
     public bool IsComplete =>
         AccountSid.Length > 0 && AuthToken.Length > 0
         && (FromNumber.Length > 0 || MessagingServiceSid.Length > 0);
+
+    /// <summary>Never the password: a record prints every property, and a settings
+    /// object that ends up in a log or an error message must not take it along.</summary>
+    public override string ToString() => "TwilioSettings { (not shown: holds a password) }";
 }
 
 /// <summary>Where texts actually leave from.</summary>
-[JsonConverter(typeof(JsonStringEnumConverter<TextTransport>))]
+[JsonConverter(typeof(TolerantEnumConverter<TextTransport>))]
 public enum TextTransport
 {
     /// <summary>A messaging service. Reaches everybody, costs money, and arrives from a
@@ -94,12 +102,22 @@ public static class TextTransports
 
 /// <summary>Light or dark. Most people never touch this and get whatever their
 /// computer is set to; it is here for the ones who want this one app different.</summary>
-[JsonConverter(typeof(JsonStringEnumConverter<Appearance>))]
+[JsonConverter(typeof(TolerantEnumConverter<Appearance>))]
 public enum Appearance
 {
     System = 0,
     Light = 1,
     Dark = 2,
+}
+
+/// <summary>How big everything on screen is drawn. For anybody who finds the ordinary
+/// size hard to read — a lot of the people this is for.</summary>
+[JsonConverter(typeof(TolerantEnumConverter<TextSize>))]
+public enum TextSize
+{
+    Normal = 0,
+    Larger = 1,
+    Largest = 2,
 }
 
 /// <summary>The SMS Gateway app running on the user's Android phone, in local-server
@@ -114,6 +132,10 @@ public sealed record AndroidGatewaySettings
     public string Password { get; init; } = "";
 
     public bool IsComplete => BaseUrl.Trim().Length > 0 && Username.Length > 0 && Password.Length > 0;
+
+    /// <summary>Never the password: a record prints every property, and a settings
+    /// object that ends up in a log or an error message must not take it along.</summary>
+    public override string ToString() => "AndroidGatewaySettings { (not shown: holds a password) }";
 }
 
 /// <summary>BlueBubbles Server, running on whichever Mac is signed in to Messages with
@@ -129,6 +151,10 @@ public sealed record BlueBubblesSettings
     public string Password { get; init; } = "";
 
     public bool IsComplete => ServerUrl.Trim().Length > 0 && Password.Length > 0;
+
+    /// <summary>Never the password: a record prints every property, and a settings
+    /// object that ends up in a log or an error message must not take it along.</summary>
+    public override string ToString() => "BlueBubblesSettings { (not shown: holds a password) }";
 }
 
 /// <summary>Where this computer finds a Mac that texts for it — what the Mac's own Setup
@@ -141,6 +167,10 @@ public sealed record MacRelaySettings
     public string Key { get; init; } = "";
 
     public bool IsComplete => Address.Trim().Length > 0 && Key.Trim().Length > 0;
+
+    /// <summary>Never the password: a record prints every property, and a settings
+    /// object that ends up in a log or an error message must not take it along.</summary>
+    public override string ToString() => "MacRelaySettings { (not shown: holds a password) }";
 }
 
 /// <summary>This Mac's side of the same thing: the key it hands out. Whether it is
@@ -149,6 +179,10 @@ public sealed record MacRelaySettings
 public sealed record RelayHostSettings
 {
     public string Key { get; init; } = "";
+
+    /// <summary>Never the password: a record prints every property, and a settings
+    /// object that ends up in a log or an error message must not take it along.</summary>
+    public override string ToString() => "RelayHostSettings { (not shown: holds a password) }";
 }
 
 /// <summary>One list of people and where it is kept — "Soccer team", "Primary class",
@@ -173,8 +207,15 @@ public sealed record SavedList(string Name, string Path)
 
 public sealed record AppSettings
 {
-    /// <summary>Where the open list is kept. Empty means the usual place. Stored here
-    /// rather than in the database for the obvious reason.</summary>
+    /// <summary>The shape of the file this version writes. Older files have none and
+    /// read as this; a newer one is read as far as this version understands it.</summary>
+    public const int CurrentVersion = 1;
+
+    public int Version { get; init; } = CurrentVersion;
+
+    /// <summary>Where the open list is kept. Empty means no list is open — there is no
+    /// usual place, and the app never makes one up. Stored here rather than in the
+    /// database for the obvious reason.</summary>
     public string DatabasePath { get; init; } = "";
 
     /// <summary>Every list the app knows about, in the order the switcher shows them.
@@ -208,16 +249,20 @@ public sealed record AppSettings
     public TwilioSettings Twilio { get; init; } = new();
 
     /// <summary>Supplied when a file prints a seven-digit number, with no way of
-    /// knowing where it is.</summary>
-    public string DefaultAreaCode { get; init; } = "435";
+    /// knowing where it is. Empty until the user says: a guessed one puts the wrong
+    /// area code on every such number, and a text to a wrong number reaches a stranger.</summary>
+    public string DefaultAreaCode { get; init; } = "";
 
     public Appearance Appearance { get; init; } = Appearance.System;
+
+    public TextSize TextSize { get; init; } = TextSize.Normal;
 
     /// <summary>Written out because a record compares a list by reference, and one read
     /// back off disk is never the same object as the one that was written. Without
     /// this, Setup would report unsaved changes the moment it opened, every time.</summary>
     public bool Equals(AppSettings? other) =>
         other is not null
+        && Version == other.Version
         && DatabasePath == other.DatabasePath
         && Lists.SequenceEqual(other.Lists)
         && TextVia == other.TextVia
@@ -229,11 +274,48 @@ public sealed record AppSettings
         && RelayHost == other.RelayHost
         && Twilio == other.Twilio
         && DefaultAreaCode == other.DefaultAreaCode
-        && Appearance == other.Appearance;
+        && Appearance == other.Appearance
+        && TextSize == other.TextSize;
 
     public override int GetHashCode() => HashCode.Combine(
         DatabasePath, Lists.Count, TextVia, Signature, Email, AndroidGateway, BlueBubbles,
-        HashCode.Combine(Twilio, DefaultAreaCode, MacRelay, RelayHost));
+        HashCode.Combine(Twilio, DefaultAreaCode, MacRelay, RelayHost, Appearance, TextSize, Version));
+
+    /// <summary>Never the password: a record prints every property, and a settings
+    /// object that ends up in a log or an error message must not take it along.</summary>
+    public override string ToString() => "AppSettings { (not shown: holds a password) }";
+}
+
+/// <summary>Reads an enum by name, and reads a name it does not know — written by a
+/// newer version, or typed by hand — as the first value rather than refusing the whole
+/// file. Refusing would move the settings aside and start from scratch, losing every
+/// password over one setting this version has never heard of.</summary>
+public sealed class TolerantEnumConverter<T> : JsonConverter<T> where T : struct, Enum
+{
+    private static readonly T Fallback = Enum.GetValues<T>()[0];
+
+    public override T Read(ref System.Text.Json.Utf8JsonReader reader, Type typeToConvert,
+        System.Text.Json.JsonSerializerOptions options)
+    {
+        switch (reader.TokenType)
+        {
+            case System.Text.Json.JsonTokenType.String:
+                return Enum.TryParse<T>(reader.GetString(), ignoreCase: true, out var named)
+                       && Enum.IsDefined(named)
+                    ? named
+                    : Fallback;
+            case System.Text.Json.JsonTokenType.Number when reader.TryGetInt32(out var number):
+                var value = (T)Enum.ToObject(typeof(T), number);
+                return Enum.IsDefined(value) ? value : Fallback;
+            default:
+                reader.Skip();
+                return Fallback;
+        }
+    }
+
+    public override void Write(System.Text.Json.Utf8JsonWriter writer, T value,
+        System.Text.Json.JsonSerializerOptions options) =>
+        writer.WriteStringValue(value.ToString());
 }
 
 public interface ISettingsStore

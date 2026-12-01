@@ -5,11 +5,17 @@ name: Release
 #
 # Put [skip release] in the commit's subject line to push without building one. Only
 # the subject is read: a commit body that merely mentions the phrase — this file's own
-# history, for instance — should not stop a release.
+# history, for instance — should not stop a release. ([skip ci] in the head commit
+# also works: GitHub then never starts this workflow at all.)
 #
 # Each platform has to be packaged on itself — Velopack builds a Windows installer only
 # on Windows, and needs macOS's own tools for a .app bundle — so the matrix is three real
 # runners rather than one cross-compiling.
+#
+# Whatever this publishes, every installed copy downloads and runs. So the token that
+# can write a release is given to one job only, the last, which runs nothing from the
+# repository and nothing from a third party: GitHub's own actions, each pinned to a
+# commit, and the gh CLI already on the runner. Everything that builds runs read-only.
 on:
   push:
     branches: [main]
@@ -22,7 +28,12 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
 
 jobs:
   test:
@@ -31,11 +42,13 @@ jobs:
       version: ${{ steps.version.outputs.value }}
       skip: ${{ steps.gate.outputs.skip }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Work out the version
         id: version
-        run: echo "value=1.0.${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+        run: echo "value=1.0.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
 
       - name: Is this one to release?
         id: gate
@@ -47,12 +60,27 @@ jobs:
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-dotnet@v4
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: '10.0.x'
+          global-json-file: global.json
+
+      - run: dotnet restore --locked-mode
+
       # Nothing ships that the suite has not passed, including on a machine that has
-      # never seen a real directory — those tests skip rather than fail.
-      - run: dotnet test --configuration Release
+      # never seen a real directory — those tests skip rather than fail, and the
+      # summary lists them so a skip nobody meant is visible.
+      - run: >
+          dotnet test
+          --configuration Release
+          --no-restore
+          --logger "trx;LogFileName=results.trx"
+          --results-directory TestResults
+
+      - name: List what was skipped
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./.github/scripts/test-summary.ps1 -ResultsDirectory TestResults -Heading "Tests before release"
 
   package:
     needs: test
@@ -63,78 +91,85 @@ jobs:
         include:
           - os: windows-latest
             runtime: win-x64
+            mainExe: YoursTruly.App.exe
+            icon: assets/yourstruly.ico
           - os: ubuntu-latest
             runtime: linux-x64
+            mainExe: YoursTruly.App
+            icon: assets/yourstruly.png
           - os: macos-latest
             runtime: osx-arm64
+            mainExe: YoursTruly.App
+            icon: assets/yourstruly.icns
           # No Intel Mac build: those runners now queue for a long time and often never
           # start, holding up every release for a machine nobody here is using. Add
-          # `{ os: macos-13, runtime: osx-x64 }` back if somebody turns out to need it.
+          # `{ os: macos-13, runtime: osx-x64, ... }` back if somebody turns out to need
+          # it — and add osx-x64 to RuntimeIdentifiers in Directory.Build.props, or the
+          # locked restore below will refuse it.
     runs-on: ${{ matrix.os }}
+    env:
+      VERSION: ${{ needs.test.outputs.version }}
+      RUNTIME: ${{ matrix.runtime }}
+      MAIN_EXE: ${{ matrix.mainExe }}
+      ICON: ${{ matrix.icon }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          dotnet-version: '10.0.x'
+          persist-credentials: false
 
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # vpk, at the version in dotnet-tools.json — the same as the Velopack library
+      # the app is built against.
       - name: Install the packaging tool
-        run: dotnet tool install -g vpk
+        run: dotnet tool restore
 
+      # Locked: the packages in a release are exactly those in packages.lock.json.
       - name: Publish
+        shell: bash
         run: >
           dotnet publish src/YoursTruly.App
           -c Release
-          -r ${{ matrix.runtime }}
+          -r "$RUNTIME"
           -o publish
-          -p:Version=${{ needs.test.outputs.version }}
+          -p:Version="$VERSION"
+          -p:RestoreLockedMode=true
 
-      - name: Package for Windows
-        if: startsWith(matrix.runtime, 'win')
+      - name: Package
+        shell: bash
         run: >
-          vpk pack
+          dotnet vpk pack
           --packId YoursTruly
-          --packVersion ${{ needs.test.outputs.version }}
+          --packVersion "$VERSION"
           --packDir publish
-          --mainExe YoursTruly.App.exe
+          --mainExe "$MAIN_EXE"
           --packTitle "Yours Truly"
-          --icon assets/yourstruly.ico
-          --runtime ${{ matrix.runtime }}
+          --icon "$ICON"
+          --runtime "$RUNTIME"
 
-      - name: Package for macOS
-        if: startsWith(matrix.runtime, 'osx')
-        run: >
-          vpk pack
-          --packId YoursTruly
-          --packVersion ${{ needs.test.outputs.version }}
-          --packDir publish
-          --mainExe YoursTruly.App
-          --packTitle "Yours Truly"
-          --icon assets/yourstruly.icns
-          --runtime ${{ matrix.runtime }}
-
-      - name: Package for Linux
-        if: startsWith(matrix.runtime, 'linux')
-        run: >
-          vpk pack
-          --packId YoursTruly
-          --packVersion ${{ needs.test.outputs.version }}
-          --packDir publish
-          --mainExe YoursTruly.App
-          --packTitle "Yours Truly"
-          --icon assets/yourstruly.png
-          --runtime ${{ matrix.runtime }}
-
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: yourstruly-${{ matrix.runtime }}
           path: Releases/*
+          if-no-files-found: error
 
   publish:
     needs: [test, package]
     if: needs.test.outputs.skip != 'true'
     runs-on: ubuntu-latest
+    # An environment so that a required reviewer can be put in front of publishing,
+    # in Settings → Environments → release, without changing this file.
+    environment: release
+    permissions:
+      contents: write      # create the release and upload its files
+      id-token: write      # sign the provenance attestation
+      attestations: write  # store it
+    env:
+      VERSION: ${{ needs.test.outputs.version }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
 
@@ -165,53 +200,103 @@ jobs:
           rm -f Releases/assets.*.json
           ls -la Releases
 
-      - name: Publish the release
-        uses: softprops/action-gh-release@v2
+      # One more file on the page, but the one that lets anybody check a download
+      # against what was built here: `sha256sum -c SHA256SUMS.txt --ignore-missing`.
+      - name: Write the checksums
+        working-directory: Releases
+        run: |
+          sha256sum -- * > ../SHA256SUMS.txt
+          mv ../SHA256SUMS.txt .
+          cat SHA256SUMS.txt
+
+      # A signed statement, kept by GitHub, that each file was built by this workflow
+      # from this commit: `gh attestation verify <file> --repo <owner>/<repo>`.
+      - name: Attest where the files came from
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          tag_name: v${{ needs.test.outputs.version }}
-          name: Yours Truly ${{ needs.test.outputs.version }}
-          files: Releases/*
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          # Named downloads at the top, so nobody has to guess which of the files below
-          # is the one for them. The generated notes are appended underneath this.
-          body: |
-            ### Download
+          subject-path: Releases/*
 
-            | | |
-            | --- | --- |
-            | **Windows** | [YoursTruly-win-Setup.exe](${{ github.server_url }}/${{ github.repository }}/releases/download/v${{ needs.test.outputs.version }}/YoursTruly-win-Setup.exe) |
-            | **macOS** (Apple Silicon) | [YoursTruly-osx-Setup.pkg](${{ github.server_url }}/${{ github.repository }}/releases/download/v${{ needs.test.outputs.version }}/YoursTruly-osx-Setup.pkg) |
-            | **Linux** | [YoursTruly.AppImage](${{ github.server_url }}/${{ github.repository }}/releases/download/v${{ needs.test.outputs.version }}/YoursTruly.AppImage) |
+      # Named downloads at the top, so nobody has to guess which of the files below is
+      # the one for them. The generated notes are appended underneath this.
+      - name: Write the release notes
+        env:
+          DOWNLOADS: ${{ github.server_url }}/${{ github.repository }}/releases/download
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          cat > notes.md <<'NOTES'
+          ### Download
 
-            There are also `-Portable.zip` builds for Windows and macOS that run from a
-            folder without installing anything.
+          | | |
+          | --- | --- |
+          | **Windows** | [YoursTruly-win-Setup.exe](@DOWNLOADS@/v@VERSION@/YoursTruly-win-Setup.exe) |
+          | **macOS** (Apple Silicon) | [YoursTruly-osx-Setup.pkg](@DOWNLOADS@/v@VERSION@/YoursTruly-osx-Setup.pkg) |
+          | **Linux** | [YoursTruly.AppImage](@DOWNLOADS@/v@VERSION@/YoursTruly.AppImage) |
 
-            Yours Truly updates itself after this — you only download by hand once.
+          There are also `-Portable.zip` builds for Windows and macOS that run from a
+          folder without installing anything.
 
-            <details>
-            <summary>The installer is not signed, so your computer will warn you</summary>
+          Yours Truly updates itself after this — you only download by hand once.
 
-            Signing costs an Apple or Microsoft developer account, and this is a personal
-            app, so it does not have one. Nothing about the warning says the app is
-            unsafe — only that nobody has paid to vouch for it. The source is all here
-            and the release is built by GitHub from it.
+          <details>
+          <summary>The installer is not signed, so your computer will warn you</summary>
 
-            **macOS:** double-clicking the `.pkg` gives "Apple could not verify this is
-            free of malware". Open **System Settings → Privacy & Security**, find the
-            blocked item near the bottom, click **Open Anyway**, then run the installer
-            again. Or in Terminal:
-            `xattr -dr com.apple.quarantine ~/Downloads/YoursTruly-osx-Setup.pkg`
+          Signing costs an Apple or Microsoft developer account, and this is a personal
+          app, so it does not have one. Nothing about the warning says the app is
+          unsafe — only that nobody has paid to vouch for it. The source is all here
+          and the release is built by GitHub from it.
 
-            **Windows:** SmartScreen shows "Windows protected your PC". Click **More
-            info**, then **Run anyway**.
+          **macOS:** double-clicking the `.pkg` gives "Apple could not verify this is
+          free of malware". Open **System Settings → Privacy & Security**, find the
+          blocked item near the bottom, click **Open Anyway**, then run the installer
+          again. Or in Terminal:
+          `xattr -dr com.apple.quarantine ~/Downloads/YoursTruly-osx-Setup.pkg`
 
-            </details>
+          **Windows:** SmartScreen shows "Windows protected your PC". Click **More
+          info**, then **Run anyway**.
 
-            <details>
-            <summary>What the other files are</summary>
+          </details>
 
-            `releases.*.json` and the `.nupkg` files are how the app checks for and
-            downloads its own updates. They are not for downloading by hand.
+          <details>
+          <summary>Checking a download is the one built here</summary>
 
-            </details>
+          `SHA256SUMS.txt` lists the SHA-256 of every file on this page. In the folder
+          you downloaded to:
+          `sha256sum -c SHA256SUMS.txt --ignore-missing` (Linux),
+          `shasum -a 256 -c SHA256SUMS.txt --ignore-missing` (macOS), or
+          `Get-FileHash YoursTruly-win-Setup.exe` (Windows PowerShell) and compare.
+
+          Every file also carries a build attestation from GitHub, saying which
+          workflow run built it from which commit. With the
+          [GitHub CLI](https://cli.github.com/):
+          `gh attestation verify YoursTruly-win-Setup.exe --repo @REPOSITORY@`
+
+          </details>
+
+          <details>
+          <summary>What the other files are</summary>
+
+          `releases.*.json` and the `.nupkg` files are how the app checks for and
+          downloads its own updates. They are not for downloading by hand.
+
+          </details>
+          NOTES
+          sed -i \
+            -e "s|@DOWNLOADS@|$DOWNLOADS|g" \
+            -e "s|@VERSION@|$VERSION|g" \
+            -e "s|@REPOSITORY@|$REPOSITORY|g" \
+            notes.md
+          cat notes.md
+
+      # gh is GitHub's own CLI, already on the runner, so the write token is never
+      # handed to a third-party action. Tagged at the commit that was tested.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "v$VERSION"
+          Releases/*
+          --repo "$GITHUB_REPOSITORY"
+          --target "$GITHUB_SHA"
+          --title "Yours Truly $VERSION"
+          --notes-file notes.md
+          --generate-notes

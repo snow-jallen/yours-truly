@@ -26,10 +26,19 @@ public sealed class BlueBubblesTests
         public string EverythingBody { get; init; } = "";
         public Exception? Throws { get; init; }
 
+        /// <summary>Thrown by the send itself, after the availability check answered:
+        /// the request reached the Mac and then the answer was lost.</summary>
+        public Exception? SendThrows { get; init; }
+
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
             if (Throws is not null) throw Throws;
+            if (SendThrows is not null && request.RequestUri!.AbsolutePath.EndsWith("/message/text", StringComparison.Ordinal))
+            {
+                Received.Add((request, await request.Content!.ReadAsStringAsync(cancellationToken)));
+                throw SendThrows;
+            }
             var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(cancellationToken);
             Received.Add((request, body));
 
@@ -208,7 +217,7 @@ public sealed class BlueBubblesTests
         var mac = new StubMac { SendAnswer = _ => (HttpStatusCode.InternalServerError, GaveUpWaiting) };
         var outcome = await Sender(mac).SendAsync("+14355550101", Message());
 
-        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
         Assert.Contains("may still have sent it", outcome.Error!, StringComparison.Ordinal);
         Assert.Single(mac.Sends);
     }
@@ -216,10 +225,47 @@ public sealed class BlueBubblesTests
     [Fact]
     public async Task A_request_this_computer_gave_up_on_is_not_retried_either()
     {
-        var mac = new StubMac { Throws = new TaskCanceledException("timed out") };
+        var mac = new StubMac { SendThrows = new TaskCanceledException("timed out") };
         var outcome = await Sender(mac).SendAsync("+14355550101", Message());
 
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
         Assert.Contains("may still have sent it", outcome.Error!, StringComparison.Ordinal);
+        Assert.Single(mac.Sends);
+    }
+
+    [Fact]
+    public async Task A_connection_dropped_while_the_mac_was_sending_may_have_sent_it()
+    {
+        var mac = new StubMac { SendThrows = new HttpRequestException(HttpRequestError.ResponseEnded, "reset") };
+        var outcome = await Sender(mac).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
+        Assert.Contains("look in Messages on the Mac", outcome.Error!, StringComparison.Ordinal);
+        Assert.Single(mac.Sends);
+    }
+
+    [Fact]
+    public async Task A_mac_that_could_not_be_reached_for_the_send_itself_sent_nothing()
+    {
+        var mac = new StubMac { SendThrows = new HttpRequestException(HttpRequestError.ConnectionError, "refused") };
+        var outcome = await Sender(mac).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.Contains("could not reach your Mac", outcome.Error!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_tunnel_that_gave_up_waiting_on_the_mac_may_have_sent_it()
+    {
+        // Cloudflare's 524: the Mac took the request and was slow to answer.
+        var mac = new StubMac { SendAnswer = _ => ((HttpStatusCode)524, "<html>A timeout occurred</html>") };
+        var outcome = await Sender(mac).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
+        Assert.Contains("may still have sent it", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("could not reach", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("524", outcome.Error!, StringComparison.Ordinal);
+        Assert.Single(mac.Sends);
     }
 
     [Fact]
@@ -241,6 +287,35 @@ public sealed class BlueBubblesTests
 
         var send = mac.Received.Single(r => r.Request.RequestUri!.AbsolutePath.EndsWith("/message/text", StringComparison.Ordinal));
         Assert.Equal(expected, send.Request.RequestUri!.GetLeftPart(UriPartial.Path));
+    }
+
+    [Theory]
+    [InlineData("http://abc.trycloudflare.com")]
+    [InlineData("http://203.0.113.9:1234")]
+    [InlineData("my-mac.example.com:1234")]
+    public async Task A_plain_http_address_on_the_internet_is_never_sent_the_password(string typed)
+    {
+        var mac = new StubMac();
+        var outcome = await Sender(mac, Configured with { ServerUrl = typed }).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.Contains("https://", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("correct horse", outcome.Error!, StringComparison.Ordinal);
+        Assert.True(outcome.StopsRoute);
+        Assert.Empty(mac.Received);
+    }
+
+    [Theory]
+    [InlineData("http://office-mac:1234")]
+    [InlineData("http://192.168.1.20:1234")]
+    [InlineData("http://100.84.1.5:1234")]
+    [InlineData("http://office-mac.local:1234")]
+    public async Task A_plain_http_address_on_your_own_network_or_tailnet_is_fine(string typed)
+    {
+        var mac = new StubMac();
+        var outcome = await Sender(mac, Configured with { ServerUrl = typed }).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Sent, outcome.Status);
     }
 
     [Fact]
@@ -304,7 +379,7 @@ public sealed class BlueBubblesTests
         var mac = new StubMac { SendAnswer = _ => (HttpStatusCode.GatewayTimeout, """{"status":504,"message":"timeout"}""") };
         var outcome = await Sender(mac).SendAsync("+14355550101", Message());
 
-        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
         Assert.Contains("may still have sent it", outcome.Error!, StringComparison.Ordinal);
 
         // A timeout is not a refusal — trying again as SMS could deliver it twice.

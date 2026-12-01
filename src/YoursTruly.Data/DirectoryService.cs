@@ -14,6 +14,15 @@ public sealed record Correction(
     public string KindLabel => Kind == ContactKind.Email ? "Email" : "Phone";
 }
 
+/// <summary>What choosing channels for many people at once did: how many now get an
+/// e-mail and how many a text, how many had nothing to use, and what each person who
+/// changed had before, for Undo.</summary>
+public sealed record ChannelsChosen(
+    IReadOnlyDictionary<Guid, ChannelSet> Before, int Email, int Text, int LeftAlone)
+{
+    public string Description => ChannelRules.Describe(Email, Text, LeftAlone);
+}
+
 /// <summary>Reading and editing the directory. The screens talk to this; nothing in
 /// the user interface touches a DbContext.</summary>
 public sealed class DirectoryService(AppDbContext db)
@@ -41,18 +50,24 @@ public sealed class DirectoryService(AppDbContext db)
     private static Recipient ToRecipient(Person p)
     {
         var email = Best(p, ContactKind.Email)?.Value ?? p.ImportedEmail;
-        var phone = Best(p, ContactKind.Phone)?.Normalized;
+        var phonePoint = Best(p, ContactKind.Phone);
+        var phone = phonePoint?.Normalized;
 
         return new Recipient(
             p.Id, p.LastName, p.FirstName, p.DisplayName, p.Age,
             p.BirthMonth, p.BirthDay, p.PreferredChannels, email, phone, p.IsActive)
         {
             Notes = p.Notes,
+            PhoneAreaCodeAssumed = phone is not null && phonePoint!.AreaCodeAssumed,
+            AddedByHand = p.Source == PersonSource.Local,
         };
     }
 
+    /// <summary>The chosen one, or failing that the newest typed in by hand. An imported
+    /// value that is not chosen is one the latest file no longer prints, and is never
+    /// fallen back on: sending to it would be sending somewhere the list says is wrong.</summary>
     private static ContactPoint? Best(Person p, ContactKind kind) =>
-        p.ContactPoints.Where(c => c.Kind == kind)
+        p.ContactPoints.Where(c => c.Kind == kind && (c.IsPreferred || c.Source != ContactSource.Imported))
             .OrderByDescending(c => c.IsPreferred)
             .ThenByDescending(c => c.AddedOn)
             .FirstOrDefault();
@@ -64,6 +79,60 @@ public sealed class DirectoryService(AppDbContext db)
         var person = await db.People.FirstAsync(p => p.Id == personId, cancellation);
         person.PreferredChannels = channels;
         person.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellation);
+    }
+
+    /// <summary>Chooses how each of these people hears from you, by one rule, in one
+    /// save — the button a user presses when a fresh list has nobody reachable. Only
+    /// ever called because somebody pressed it: an import must never choose channels.
+    ///
+    /// Somebody with nothing the rule can use is left exactly as they were. What
+    /// everybody had before is handed back, so the choice can be undone.</summary>
+    public async Task<ChannelsChosen> SetChannelsAsync(
+        IReadOnlyCollection<Guid> personIds, ChannelRule rule, CancellationToken cancellation = default)
+    {
+        var ids = personIds.ToHashSet();
+        var people = await db.People.Include(p => p.ContactPoints)
+            .Where(p => ids.Contains(p.Id))
+            .ToListAsync(cancellation);
+
+        var before = new Dictionary<Guid, ChannelSet>();
+        int email = 0, text = 0, leftAlone = 0;
+        var now = DateTimeOffset.UtcNow;
+
+        foreach (var person in people)
+        {
+            var reach = ToRecipient(person);
+            if (ChannelRules.Choose(rule, reach.Email is not null, reach.Phone is not null) is not { } chosen)
+            {
+                leftAlone++;
+                continue;
+            }
+
+            if (chosen.Has(Channel.Email)) email++; else text++;
+            if (person.PreferredChannels == chosen) continue;
+
+            before[person.Id] = person.PreferredChannels;
+            person.PreferredChannels = chosen;
+            person.UpdatedAt = now;
+        }
+
+        await db.SaveChangesAsync(cancellation);
+        return new ChannelsChosen(before, email, text, leftAlone);
+    }
+
+    /// <summary>Puts back what <see cref="SetChannelsAsync"/> changed.</summary>
+    public async Task RestoreChannelsAsync(
+        IReadOnlyDictionary<Guid, ChannelSet> before, CancellationToken cancellation = default)
+    {
+        var ids = before.Keys.ToHashSet();
+        var people = await db.People.Where(p => ids.Contains(p.Id)).ToListAsync(cancellation);
+        var now = DateTimeOffset.UtcNow;
+        foreach (var person in people)
+        {
+            person.PreferredChannels = before[person.Id];
+            person.UpdatedAt = now;
+        }
         await db.SaveChangesAsync(cancellation);
     }
 
@@ -115,7 +184,7 @@ public sealed class DirectoryService(AppDbContext db)
         string? phone,
         string? notes,
         DateOnly today,
-        string defaultAreaCode = Normalizer.DefaultAreaCode,
+        string? areaCode = null,
         CancellationToken cancellation = default)
     {
         var last = (lastName ?? "").Trim();
@@ -135,7 +204,7 @@ public sealed class DirectoryService(AppDbContext db)
         db.People.Add(person);
 
         Record(person, ContactKind.Email, Clean(email), Clean(email)?.ToLowerInvariant(), false, today);
-        var (rawPhone, e164, assumed) = Normalizer.ParsePhone(phone, defaultAreaCode);
+        var (rawPhone, e164, assumed) = Normalizer.ParsePhone(phone, areaCode);
         Record(person, ContactKind.Phone, rawPhone, e164, assumed, today);
 
         await db.SaveChangesAsync(cancellation);
@@ -154,7 +223,7 @@ public sealed class DirectoryService(AppDbContext db)
         string? phone,
         string? notes,
         DateOnly today,
-        string defaultAreaCode = Normalizer.DefaultAreaCode,
+        string? areaCode = null,
         CancellationToken cancellation = default)
     {
         var person = await db.People.Include(p => p.ContactPoints)
@@ -163,13 +232,122 @@ public sealed class DirectoryService(AppDbContext db)
         var added = 0;
         added += Record(person, ContactKind.Email, Clean(email), Clean(email)?.ToLowerInvariant(), false, today);
 
-        var (rawPhone, e164, assumed) = Normalizer.ParsePhone(phone, defaultAreaCode);
+        var (rawPhone, e164, assumed) = Normalizer.ParsePhone(phone, areaCode);
         added += Record(person, ContactKind.Phone, rawPhone, e164, assumed, today);
 
         person.Notes = Clean(notes);
         person.UpdatedAt = DateTimeOffset.UtcNow;
         await db.SaveChangesAsync(cancellation);
         return added;
+    }
+
+    /// <summary>Takes away every address or number of one kind that was typed in here,
+    /// for somebody who has emptied the box. What a file said is never touched — an
+    /// import owns that — so for an imported person this goes back to the file's value,
+    /// and for somebody added by hand it leaves them without one. Returns how many went.</summary>
+    public async Task<int> RemoveTypedAsync(
+        Guid personId, ContactKind kind, CancellationToken cancellation = default)
+    {
+        var person = await db.People.Include(p => p.ContactPoints)
+            .FirstAsync(p => p.Id == personId, cancellation);
+
+        var typed = person.ContactPoints.Where(c => c.Kind == kind && c.Source == ContactSource.Local).ToList();
+        if (typed.Count == 0) return 0;
+        foreach (var point in typed)
+        {
+            person.ContactPoints.Remove(point);
+            db.ContactPoints.Remove(point);
+        }
+
+        // The file's own value is the one in use again, as it was before anything was typed.
+        var imported = kind == ContactKind.Email ? person.ImportedEmail : person.ImportedPhone;
+        if (!string.IsNullOrWhiteSpace(imported))
+        {
+            var fromFile = person.ContactPoints.FirstOrDefault(c =>
+                c.Kind == kind && c.Source == ContactSource.Imported
+                && string.Equals(c.Value, imported, StringComparison.OrdinalIgnoreCase));
+
+            // A file that printed exactly what had been typed only marked the typed one
+            // as seen, and made no imported copy of it. Taking the typed one away would
+            // then leave nothing, though the file still says it — so the file's value
+            // is put back as its own. The typed point is how the import matched it, so
+            // it knows the number in full even where the file left off the area code.
+            if (fromFile is null)
+            {
+                var seen = typed.Where(c => c.LastSeenInImportOn is not null)
+                    .OrderByDescending(c => c.LastSeenInImportOn)
+                    .FirstOrDefault();
+                var (normalized, assumed) = seen is not null
+                    ? (seen.Normalized, seen.AreaCodeAssumed)
+                    : kind == ContactKind.Email
+                        ? (imported.Trim().ToLowerInvariant(), false)
+                        : FromPrinted(imported);
+                fromFile = new ContactPoint
+                {
+                    PersonId = person.Id,
+                    Kind = kind,
+                    Source = ContactSource.Imported,
+                    Value = imported,
+                    Normalized = normalized,
+                    AreaCodeAssumed = assumed,
+                    AddedOn = seen?.LastSeenInImportOn ?? person.LastSeenOn,
+                    LastSeenInImportOn = seen?.LastSeenInImportOn,
+                };
+                person.ContactPoints.Add(fromFile);
+            }
+            fromFile.IsPreferred = true;
+        }
+
+        person.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellation);
+        return typed.Count;
+
+        static (string? E164, bool Assumed) FromPrinted(string printed)
+        {
+            var (_, e164, assumed) = Normalizer.ParsePhone(printed);
+            return (e164, assumed);
+        }
+    }
+
+    /// <summary>Corrects the name of somebody added by hand. Only them: an imported name
+    /// is how the next import recognises the same person, and changing it here would
+    /// make the next file add them again as somebody new.</summary>
+    public async Task RenameAsync(
+        Guid personId, string lastName, string firstName, CancellationToken cancellation = default)
+    {
+        var person = await HandAddedAsync(personId, cancellation);
+        var last = (lastName ?? "").Trim();
+        var first = (firstName ?? "").Trim();
+        if (last.Length == 0) throw new ArgumentException("A person needs a surname.", nameof(lastName));
+
+        person.LastName = last;
+        person.FirstName = first;
+        person.DisplayName = first.Length > 0 ? $"{last}, {first}" : last;
+        person.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellation);
+    }
+
+    /// <summary>Takes somebody added by hand off the list, or puts them back. Nobody is
+    /// deleted: this is the same "no longer listed" an import uses, and putting them
+    /// back restores the same row with everything they had. Imported people come and
+    /// go with the file, so they cannot be taken off here.</summary>
+    public async Task SetListedAsync(
+        Guid personId, bool listed, DateOnly today, CancellationToken cancellation = default)
+    {
+        var person = await HandAddedAsync(personId, cancellation);
+        person.IsActive = listed;
+        person.DeactivatedOn = listed ? null : today;
+        person.UpdatedAt = DateTimeOffset.UtcNow;
+        await db.SaveChangesAsync(cancellation);
+    }
+
+    private async Task<Person> HandAddedAsync(Guid personId, CancellationToken cancellation)
+    {
+        var person = await db.People.FirstAsync(p => p.Id == personId, cancellation);
+        if (person.Source != PersonSource.Local)
+            throw new InvalidOperationException(
+                "This person came from an imported file, so their name and whether they are listed follow the file.");
+        return person;
     }
 
     /// <summary>Returns 1 when this was a detail the app did not already hold.</summary>
@@ -237,6 +415,14 @@ public sealed class DirectoryService(AppDbContext db)
     {
         var contact = await db.ContactPoints.FirstAsync(c => c.Id == contactPointId, cancellation);
         contact.CopiedBackOn = on;
+        await db.SaveChangesAsync(cancellation);
+    }
+
+    /// <summary>Takes a tick-off back, for somebody who pressed it by mistake.</summary>
+    public async Task UnmarkCopiedBackAsync(Guid contactPointId, CancellationToken cancellation = default)
+    {
+        var contact = await db.ContactPoints.FirstAsync(c => c.Id == contactPointId, cancellation);
+        contact.CopiedBackOn = null;
         await db.SaveChangesAsync(cancellation);
     }
 

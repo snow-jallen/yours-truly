@@ -1,6 +1,8 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:YoursTruly.App.ViewModels"
+             xmlns:views="using:YoursTruly.App.Views"
+             xmlns:core="using:YoursTruly.Core.Domain"
              x:Class="YoursTruly.App.Views.SendView"
              x:DataType="vm:SendViewModel">
 
@@ -15,20 +17,36 @@
                  Text="Choose who it goes to, write it once, and each person gets it the way they prefer."/>
     </StackPanel>
 
-    <Grid Grid.Row="1" ColumnDefinitions="*,430" ColumnSpacing="20" Margin="0,18,0,0">
+    <!-- The compose column takes a share of the width between two bounds and the list
+         takes the rest. A fixed 370 left the list about 240 wide at the smallest window
+         (or with the largest text), where the filters wrapped one to a line and pushed
+         the list off the bottom; 290 is still room to write in, and 400 is as wide as a
+         message box needs to be however big the window gets. -->
+    <Grid Grid.Row="1" ColumnSpacing="20" Margin="0,18,0,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="0.6*" MinWidth="290" MaxWidth="400"/>
+      </Grid.ColumnDefinitions>
 
-      <!-- Who gets this -->
-      <Grid Grid.Column="0" RowDefinitions="Auto,Auto,*,Auto">
+      <!-- Who gets this. Normally exactly as tall as the window allows, with the list
+           taking whatever the filters leave. In a short window the filters and the
+           selection bar alone can fill it, so the column is given a floor (in the code
+           behind) and this scroller lets it run past the bottom rather than squeezing
+           the list to nothing. -->
+      <ScrollViewer Grid.Column="0" Name="WhoScroller"
+                    VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <Grid Name="Who" RowDefinitions="Auto,Auto,*,Auto">
         <!-- Filters. Search on its own line and the rest wrapping, because a single
              row of six controls runs out of width and pushes the search box off the
              left edge of the screen. -->
-        <StackPanel Grid.Row="0" Spacing="8" Margin="0,0,0,10">
-          <TextBox Text="{Binding Search}"
+        <StackPanel Grid.Row="0" Name="Filters" Spacing="8" Margin="0,0,0,10">
+          <TextBox Name="SendSearch" Text="{Binding Search}" AutomationProperties.Name="Search people"
                    PlaceholderText="Search a name, email, phone or note"/>
           <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
             <!-- Several groups can be ticked at once, so this is a list of ticks in a
                  flyout rather than a ComboBox, which can only ever hold one. -->
             <DropDownButton Name="GroupPicker" Classes="picker" MinWidth="150" MaxWidth="240"
+                            AutomationProperties.Name="{Binding GroupLabel, StringFormat='Groups: {0}'}"
                             VerticalAlignment="Top"
                             HorizontalContentAlignment="Left">
               <TextBlock Text="{Binding GroupLabel}" TextTrimming="CharacterEllipsis"/>
@@ -61,22 +79,29 @@
               </DropDownButton.Flyout>
             </DropDownButton>
             <ComboBox MinWidth="140" ItemsSource="{Binding ChannelOptions}"
+                      AutomationProperties.Name="Only people who chose"
                       SelectedItem="{Binding Channel}"/>
             <ComboBox MinWidth="120" ItemsSource="{Binding MonthOptions}"
+                      AutomationProperties.Name="Birthday month"
                       SelectedItem="{Binding BirthdayMonth}"/>
             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
               <TextBlock Text="Age" VerticalAlignment="Center" FontSize="12.5"
                          Foreground="{DynamicResource Ink2}"/>
-              <TextBox Width="56" Text="{Binding MinAge}" PlaceholderText="any"/>
+              <TextBox Width="56" Text="{Binding MinAge}" PlaceholderText="any"
+                       AutomationProperties.Name="Youngest age"/>
               <TextBlock Text="to" VerticalAlignment="Center" FontSize="12.5"
                          Foreground="{DynamicResource Ink2}"/>
-              <TextBox Width="56" Text="{Binding MaxAge}" PlaceholderText="any"/>
+              <TextBox Width="56" Text="{Binding MaxAge}" PlaceholderText="any"
+                       AutomationProperties.Name="Oldest age"/>
             </StackPanel>
             <Button Content="Clear" Command="{Binding ClearFiltersCommand}"/>
             <!-- Beside the group picker rather than in the selection bar, which has no
                  room left: it pushed the selected count off the edge of the window. -->
             <Button Content="Save ticked as a group…" Command="{Binding StartSavingGroupCommand}"/>
           </WrapPanel>
+
+          <TextBlock Classes="para alert" Text="{Binding AgeProblem}" FontSize="12"
+                     Foreground="{DynamicResource Crit}" IsVisible="{Binding HasAgeProblem}"/>
 
           <!-- Naming a group for the people ticked below. A new name makes one; the
                name of an existing group adds to it. -->
@@ -86,20 +111,23 @@
               <TextBlock Classes="eyebrow" Text="SAVE THE TICKED PEOPLE AS A GROUP"
                          Foreground="{DynamicResource AccentInk}"/>
               <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                <TextBox Grid.Column="0" Text="{Binding NewGroupName}"
-                         PlaceholderText="Activities committee" MaxLength="60"/>
-                <Button Grid.Column="1" Classes="primary" Content="Save group"
+                <TextBox Grid.Column="0" Name="NewGroupBox" Text="{Binding NewGroupName}"
+                         views:FocusWhen.Open="{Binding SavingGroup}"
+                         AutomationProperties.Name="Name of the group"
+                         PlaceholderText="e.g. Coaches" MaxLength="60"/>
+                <Button Grid.Column="1" Classes="primary" Content="Save group" IsDefault="{Binding SavingGroup}"
                         Command="{Binding SaveGroupCommand}"/>
-                <Button Grid.Column="2" Content="Cancel" Command="{Binding CancelSavingGroupCommand}"/>
+                <Button Grid.Column="2" Content="Cancel" IsCancel="{Binding SavingGroup}"
+                        Command="{Binding CancelSavingGroupCommand}"/>
               </Grid>
               <TextBlock FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource AccentInk}"
                          Text="Type a new name to start a group, or the name of one you already have to add these people to it."/>
             </StackPanel>
           </Border>
-          <TextBlock Text="{Binding GroupStatus}" FontSize="12" TextWrapping="Wrap"
+          <TextBlock Classes="status" Text="{Binding GroupStatus}" FontSize="12" TextWrapping="Wrap"
                      Foreground="{DynamicResource Ink2}" IsVisible="{Binding GroupStatus.Length}"/>
 
-          <!-- Opened from Sent Messages: says why some people are unticked, so a list
+          <!-- Opened from Sent messages: says why some people are unticked, so a list
                with gaps in it does not look like a fault. Visibility on the Border. -->
           <Border Background="{DynamicResource AccentSoft}" CornerRadius="9" Padding="13,9"
                   IsVisible="{Binding IsFollowUp}">
@@ -108,7 +136,9 @@
                 <TextBlock Text="{Binding FollowUpLine}" FontSize="12.5" FontWeight="SemiBold"
                            TextWrapping="Wrap" Foreground="{DynamicResource AccentInk}"/>
                 <TextBlock FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource AccentInk}"
-                           Text="They are still in the list below, just unticked. Tick anyone who should hear it again."/>
+                           Text="{Binding FollowUpDetail}"/>
+                <TextBlock FontSize="11.5" TextWrapping="Wrap" Foreground="{DynamicResource AccentInk}"
+                           FontWeight="SemiBold" Text="{Binding FollowUpMaybe}" IsVisible="{Binding HasFollowUpMaybe}"/>
               </StackPanel>
               <Button Grid.Column="1" Content="Tick them again" Padding="10,3" FontSize="12.5"
                       VerticalAlignment="Center" Command="{Binding TickLeftOutCommand}"
@@ -118,7 +148,7 @@
         </StackPanel>
 
         <!-- Selection bar + list -->
-        <Border Grid.Row="1" Background="{DynamicResource AccentSoft}" CornerRadius="9,9,0,0" Padding="13,9"
+        <Border Grid.Row="1" Name="SelectionBar" Background="{DynamicResource AccentSoft}" CornerRadius="9,9,0,0" Padding="13,9"
                 BorderBrush="{DynamicResource Line}" BorderThickness="1,1,1,0">
           <WrapPanel Orientation="Horizontal" ItemSpacing="8" LineSpacing="8">
             <Button Content="Select all" Padding="10,3" FontSize="12.5"
@@ -129,6 +159,7 @@
               <TextBlock Text="Send" VerticalAlignment="Center" FontSize="12.5"
                          Foreground="{DynamicResource AccentInk}"/>
               <ComboBox MinWidth="200" ItemsSource="{Binding SendViaOptions}"
+                        AutomationProperties.Name="Send"
                         SelectedItem="{Binding SendVia}"/>
             </StackPanel>
             <TextBlock Text="{Binding SelectedLine}" FontWeight="SemiBold"
@@ -139,30 +170,66 @@
         <Border Grid.Row="2" Classes="card" CornerRadius="0,0,9,9" Padding="0" ClipToBounds="True">
           <Grid RowDefinitions="Auto,*">
             <Border Grid.Row="0" Classes="header">
-              <Grid ColumnDefinitions="36,2.2*,0.45*,0.75*,Auto,1.9*">
+              <Grid>
+                <!-- The name keeps a minimum: at the narrowest window "where it goes"
+                     gives way first, rather than names shrinking to a letter and the
+                     headings running into each other. -->
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="36"/>
+                  <ColumnDefinition Width="2.2*" MinWidth="100"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="1.9*"/>
+                </Grid.ColumnDefinitions>
                 <TextBlock Grid.Column="0" Classes="colhead" Text=""/>
-                <Button Grid.Column="1" Classes="sortable" Content="NAME"
+                <Button Grid.Column="1" Classes="sortable" Content="{Binding Headers.Name}" ClipToBounds="True"
+                        AutomationProperties.Name="{Binding Headers.NameSpoken}"
                         Command="{Binding SortByCommand}" CommandParameter="name"/>
-                <Button Grid.Column="2" Classes="sortable" Content="AGE"
+                <!-- Age and birthday are fixed widths in Auto columns, so a list with
+                     neither drops both columns entirely rather than leaving dashes. -->
+                <Button Grid.Column="2" Classes="sortable" Content="{Binding Headers.Age}" Width="52"
+                        IsVisible="{Binding HasAges}"
+                        AutomationProperties.Name="{Binding Headers.AgeSpoken}"
                         Command="{Binding SortByCommand}" CommandParameter="age"/>
-                <Button Grid.Column="3" Classes="sortable" Content="BIRTHDAY"
+                <Button Grid.Column="3" Classes="sortable" Content="{Binding Headers.Birthday}" Width="84"
+                        IsVisible="{Binding HasBirthdays}"
+                        AutomationProperties.Name="{Binding Headers.BirthdaySpoken}"
                         Command="{Binding SortByCommand}" CommandParameter="birthday"/>
                 <!-- Same width and margin as the chips below, so this Auto column and
                      that one come out the same and the labels sit over their columns. -->
-                <Button Grid.Column="4" Classes="sortable" Content="SEND BY"
-                        Width="168" Margin="0,0,18,0"
+                <Button Grid.Column="4" Classes="sortable" Content="{Binding Headers.Channel}"
+                        Width="196" Margin="0,0,18,0"
+                        AutomationProperties.Name="{Binding Headers.ChannelSpoken}"
                         Command="{Binding SortByCommand}" CommandParameter="channel"/>
-                <TextBlock Grid.Column="5" Classes="colhead" Text="GOES TO"/>
+                <TextBlock Grid.Column="5" Classes="colhead" Text="GOES TO" ClipToBounds="True"/>
               </Grid>
             </Border>
             <ScrollViewer Grid.Row="1" Name="RecipientScroller" MinHeight="170"
                           VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
-              <ItemsControl ItemsSource="{Binding Rows}">
+              <!-- One Tab stop for the whole list, and the arrow keys inside it, so the
+                   message box is a few presses from the search box rather than three
+                   per person away. -->
+              <ItemsControl ItemsSource="{Binding Rows}" Name="RecipientList"
+                            KeyboardNavigation.TabNavigation="Once"
+                            XYFocus.NavigationModes="Keyboard">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate x:DataType="vm:SendRow">
                     <Border Classes="row">
-                      <Grid ColumnDefinitions="36,2.2*,0.45*,0.75*,Auto,1.9*">
-                        <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"/>
+                      <Grid>
+                <!-- The name keeps a minimum: at the narrowest window "where it goes"
+                     gives way first, rather than names shrinking to a letter and the
+                     headings running into each other. -->
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="36"/>
+                  <ColumnDefinition Width="2.2*" MinWidth="100"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="1.9*"/>
+                </Grid.ColumnDefinitions>
+                        <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected}" VerticalAlignment="Center"
+                                  AutomationProperties.Name="{Binding Name}"/>
                         <!-- The right margin is the gap before AGE: without it a name that
                              only just fits runs into the age with nothing between them. -->
                         <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="1"
@@ -173,25 +240,31 @@
                                      IsVisible="{Binding HasNote}" TextTrimming="CharacterEllipsis"
                                      Foreground="{DynamicResource ChVoice}"/>
                         </StackPanel>
-                        <TextBlock Grid.Column="2" Text="{Binding Age}" Classes="mono"
+                        <TextBlock Grid.Column="2" Text="{Binding Age}" Classes="mono" Width="52"
+                                   IsVisible="{Binding $parent[ItemsControl].((vm:SendViewModel)DataContext).HasAges}"
                                    Foreground="{DynamicResource Ink2}" VerticalAlignment="Center"/>
-                        <TextBlock Grid.Column="3" Text="{Binding Birthday}" Classes="mono"
+                        <TextBlock Grid.Column="3" Text="{Binding Birthday}" Classes="mono" Width="84"
+                                   IsVisible="{Binding $parent[ItemsControl].((vm:SendViewModel)DataContext).HasBirthdays}"
                                    Foreground="{DynamicResource Ink3}" VerticalAlignment="Center"/>
                         <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center"
                                     Margin="0,0,18,0">
-                          <Button Classes="chip first email" Classes.on="{Binding IsEmail}"
-                                  Content="Email" Command="{Binding ChooseEmailCommand}"/>
-                          <Button Classes="chip text" Classes.on="{Binding IsText}"
-                                  Content="Text" Command="{Binding ChooseTextCommand}"/>
-                          <Button Classes="chip last voice" Classes.on="{Binding IsVoice}"
-                                  Content="Call" Command="{Binding ChooseVoiceCommand}"/>
+                          <ToggleButton Classes="chip first email" IsChecked="{Binding IsEmail, Mode=OneWay}"
+                                        AutomationProperties.Name="{Binding EmailLabel}"
+                                        Content="Email" Command="{Binding ChooseEmailCommand}"/>
+                          <ToggleButton Classes="chip text" IsChecked="{Binding IsText, Mode=OneWay}"
+                                        AutomationProperties.Name="{Binding TextLabel}"
+                                        Content="Text" Command="{Binding ChooseTextCommand}"/>
+                          <ToggleButton Classes="chip last voice" IsChecked="{Binding IsVoice, Mode=OneWay}"
+                                        AutomationProperties.Name="{Binding CallLabel}"
+                                        Content="Call" Command="{Binding ChooseVoiceCommand}"/>
                         </StackPanel>
                         <Grid Grid.Column="5" ColumnDefinitions="Auto,*" ColumnSpacing="5">
                           <TextBlock Grid.Column="0" Text="&#x26A0;" FontSize="12"
+                                     AutomationProperties.AccessibilityView="Raw"
                                      IsVisible="{Binding !CanReceive}"
                                      Foreground="{DynamicResource Crit}" VerticalAlignment="Center"/>
                           <TextBlock Grid.Column="1" Text="{Binding GoesTo}" Classes="mono"
-                                     ToolTip.Tip="{Binding GoesTo}"
+                                     ToolTip.Tip="{Binding GoesTo}" AutomationProperties.HelpText="{Binding GoesTo}"
                                      TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
                         </Grid>
                       </Grid>
@@ -202,38 +275,45 @@
             </ScrollViewer>
           </Grid>
         </Border>
-        <TextBlock Grid.Row="3" Text="{Binding MatchLine}" Margin="0,8,0,0" FontSize="12"
+        <TextBlock Grid.Row="3" Name="MatchLine" Text="{Binding MatchLine}" Margin="0,8,0,0" FontSize="12"
                    Foreground="{DynamicResource Ink3}"/>
       </Grid>
+      </ScrollViewer>
 
-      <!-- What to say -->
+      <!-- What to say, what it will do, and the button — in that order, so the summary
+           and anybody being left out are read before Send is pressed rather than after.
+           The right margin inside the scroller is the scrollbar's gutter: without it the
+           bar sat over the edge of the boxes. -->
       <ScrollViewer Grid.Column="1" Name="ComposeScroller"
-                    VerticalScrollBarVisibility="Visible" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Spacing="14">
+                    VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Spacing="12" Margin="0,0,14,0">
           <StackPanel Spacing="6">
             <TextBlock Classes="eyebrow" Text="SUBJECT — EMAIL ONLY"/>
-            <TextBox Text="{Binding Subject}" PlaceholderText="Practice moved to Friday at 6:30"/>
+            <TextBox Text="{Binding Subject}" PlaceholderText="Practice moved to Friday at 6:30"
+                     AutomationProperties.Name="Subject, for email only"/>
           </StackPanel>
           <StackPanel Spacing="6">
             <TextBlock Classes="eyebrow" Text="MESSAGE"/>
-            <TextBox Text="{Binding Body}" AcceptsReturn="True" Height="120"
-                     TextWrapping="Wrap"
+            <TextBox Text="{Binding Body}" AcceptsReturn="True" Height="104"
+                     TextWrapping="Wrap" AutomationProperties.Name="Message"
                      PlaceholderText="What you want everyone to know."/>
             <TextBlock Text="{Binding SenderLine}" FontSize="12"
-                       Foreground="{DynamicResource Ink3}" TextWrapping="Wrap"/>
-            <TextBlock Text="{Binding LengthLine}" FontSize="12"
-                       Foreground="{DynamicResource Ink3}"/>
+                       Foreground="{DynamicResource Ink2}" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding LengthLine}" FontSize="12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource Ink2}" IsVisible="{Binding LengthLine.Length}"/>
             <Border Background="{DynamicResource Surface2}" CornerRadius="8" Padding="12,10"
                     BorderBrush="{DynamicResource Line}" BorderThickness="1">
               <StackPanel Spacing="5">
                 <TextBlock Classes="eyebrow" Text="WHAT EACH PERSON RECEIVES"/>
                 <TextBlock Text="{Binding MessagePreview}" TextWrapping="Wrap" FontSize="13.5"
+                           MaxLines="8" TextTrimming="CharacterEllipsis"
                            Foreground="{DynamicResource Ink}"/>
-                <TextBlock FontSize="11.5" Foreground="{DynamicResource Ink3}" TextWrapping="Wrap"
+                <TextBlock FontSize="11.5" Foreground="{DynamicResource Ink2}" TextWrapping="Wrap"
                            Text="Sent to each person on their own — one message, one name in it. Nobody sees who else it went to."/>
               </StackPanel>
             </Border>
           </StackPanel>
+
           <!-- What the people who prefer a call will hear. Per message, because the
                message is the script. -->
           <Border Background="{DynamicResource ChVoiceSoft}" CornerRadius="9" Padding="14,12"
@@ -249,7 +329,7 @@
                 <TextBlock TextWrapping="Wrap"
                            Text="In my own voice — Yours Truly rings you, you read it off the screen"/>
               </RadioButton>
-              <StackPanel Orientation="Horizontal" Spacing="9">
+              <WrapPanel Orientation="Horizontal" ItemSpacing="9" LineSpacing="8">
                 <Button Content="Record it now" Command="{Binding RecordVoiceCommand}"
                         IsEnabled="{Binding !VoiceBusy}" IsVisible="{Binding UseMyVoice}"/>
                 <Button Content="Call me and play it" Command="{Binding PreviewVoiceCommand}"
@@ -259,9 +339,9 @@
                   <TextBlock Text="Recorded" FontSize="12" FontWeight="SemiBold"
                              Foreground="{DynamicResource Good}"/>
                 </Border>
-              </StackPanel>
+              </WrapPanel>
               <TextBlock Text="{Binding VoiceStatus}" TextWrapping="Wrap" FontSize="12.5"
-                         Foreground="{DynamicResource Ink2}"/>
+                         Foreground="{DynamicResource Ink2}" AutomationProperties.LiveSetting="Polite"/>
             </StackPanel>
           </Border>
 
@@ -269,88 +349,182 @@
             <TextBlock Text="{Binding BlockedReason}" TextWrapping="Wrap" FontSize="12.5"
                        Foreground="{DynamicResource Ink2}"/>
           </Border>
-          <StackPanel Spacing="6" IsVisible="{Binding !IsBlocked}">
-            <Button Classes="primary" Content="{Binding SendLabel}" HorizontalAlignment="Left"
-                    Command="{Binding SendCommand}" IsEnabled="{Binding CanSend}"/>
-            <TextBlock Text="{Binding WhyNotSending}" FontSize="12" TextWrapping="Wrap"
-                       Foreground="{DynamicResource Ink3}"
-                       IsVisible="{Binding WhyNotSending, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
-          </StackPanel>
-          <TextBlock Text="{Binding Status}" TextWrapping="Wrap" FontSize="12.5"
-                     Foreground="{DynamicResource Ink2}"/>
 
-        <Border Background="{DynamicResource Surface2}" CornerRadius="9"
-                BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="14"
-                VerticalAlignment="Top">
-          <StackPanel Spacing="11">
-            <TextBlock Classes="eyebrow" Text="HOW IT GOES OUT"/>
+          <!-- Who will be left out, first: it is the thing most worth knowing before
+               pressing Send, and the place to fix it is right beside it. -->
+          <Border Classes="notice caution" IsVisible="{Binding AnyUnreachable}">
+            <StackPanel Spacing="8">
+              <TextBlock Text="{Binding UnreachableLine}" FontSize="12.5" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Ink}"/>
+              <DropDownButton Name="ChooseChannels" Classes="picker" Content="Choose how these people hear from you"
+                              HorizontalAlignment="Left" IsVisible="{Binding AnyWithoutChannel}"
+                              ToolTip.Tip="Chooses a way for every ticked person at once. You can undo it.">
+                <DropDownButton.Flyout>
+                  <Flyout Placement="BottomEdgeAlignedLeft">
+                    <ItemsControl ItemsSource="{Binding ChannelRuleOptions}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="core:ChannelRuleChoice">
+                          <Button Classes="quiet" Content="{Binding Label}" HorizontalAlignment="Stretch"
+                                  HorizontalContentAlignment="Left" Padding="8,6"
+                                  Command="{Binding $parent[ItemsControl].((vm:SendViewModel)DataContext).ChooseChannelsCommand}"
+                                  CommandParameter="{Binding}"/>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </Flyout>
+                </DropDownButton.Flyout>
+              </DropDownButton>
+            </StackPanel>
+          </Border>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding HasChannelsLine}">
+            <TextBlock Grid.Column="0" Text="{Binding ChannelsLine}" FontSize="12" TextWrapping="Wrap"
+                       Foreground="{DynamicResource Ink2}" VerticalAlignment="Center"
+                       AutomationProperties.LiveSetting="Polite"/>
+            <Button Grid.Column="1" Content="Undo" Padding="10,3" FontSize="12.5" VerticalAlignment="Center"
+                    Command="{Binding UndoChannelsCommand}" IsVisible="{Binding CanUndoChannels}"/>
+          </Grid>
 
-            <Grid ColumnDefinitions="84,*,30">
-              <TextBlock Grid.Column="0" Text="Email" FontSize="12.5" FontWeight="SemiBold"
-                         Foreground="{DynamicResource ChEmail}"/>
-              <TextBlock Grid.Column="2" Text="{Binding EmailCount}" Classes="mono"
-                         HorizontalAlignment="Right" Foreground="{DynamicResource Ink}"/>
-            </Grid>
-            <Grid ColumnDefinitions="84,*,30">
-              <TextBlock Grid.Column="0" Text="Text" FontSize="12.5" FontWeight="SemiBold"
-                         Foreground="{DynamicResource ChText}"/>
-              <TextBlock Grid.Column="2" Text="{Binding TextCount}" Classes="mono"
-                         HorizontalAlignment="Right" Foreground="{DynamicResource Ink}"/>
-            </Grid>
-            <Grid ColumnDefinitions="84,*,30">
-              <TextBlock Grid.Column="0" Text="Phone calls" FontSize="12.5" FontWeight="SemiBold"
-                         Foreground="{DynamicResource ChVoice}"/>
-              <TextBlock Grid.Column="2" Text="{Binding VoiceCount}" Classes="mono"
-                         HorizontalAlignment="Right" Foreground="{DynamicResource Ink}"/>
-            </Grid>
+          <Border Background="{DynamicResource Surface2}" CornerRadius="9"
+                  BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="14,12">
+            <StackPanel Spacing="9">
+              <TextBlock Classes="eyebrow" Text="HOW IT GOES OUT"/>
 
-            <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,11,0,0">
-              <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Grid.Column="0" Text="Estimated cost" FontSize="12"
-                           Foreground="{DynamicResource Ink3}" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="1" Text="{Binding CostTotal}" Classes="mono" FontSize="17"
-                           Foreground="{DynamicResource Ink}"/>
+              <!-- One row of three, so the summary is short enough to sit above the
+                   button without pushing it out of sight. -->
+              <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                <StackPanel Grid.Column="0" Spacing="1">
+                  <TextBlock Text="Email" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ChEmail}"/>
+                  <TextBlock Text="{Binding EmailCount}" Classes="mono" FontSize="16" Foreground="{DynamicResource Ink}"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="1">
+                  <TextBlock Text="Text" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ChText}"/>
+                  <TextBlock Text="{Binding TextCount}" Classes="mono" FontSize="16" Foreground="{DynamicResource Ink}"/>
+                </StackPanel>
+                <StackPanel Grid.Column="2" Spacing="1">
+                  <TextBlock Text="Phone calls" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource ChVoice}"/>
+                  <TextBlock Text="{Binding VoiceCount}" Classes="mono" FontSize="16" Foreground="{DynamicResource Ink}"/>
+                </StackPanel>
               </Grid>
-            </Border>
-            <TextBlock Text="{Binding CostLine}" FontSize="11.5" TextWrapping="Wrap"
-                       Foreground="{DynamicResource Ink3}"/>
-            <TextBlock Text="{Binding PaceLine}" FontSize="11.5" TextWrapping="Wrap"
-                       Foreground="{DynamicResource Ink3}" IsVisible="{Binding PaceLine.Length}"/>
 
-            <!-- Gmail's daily limit. IsVisible on the Border, never on the content:
-                 on the content the box still paints its background and padding and
-                 you get an empty panel. -->
-            <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0"
-                    Padding="0,11,0,0" IsVisible="{Binding QuotaShown}">
-              <StackPanel Spacing="6">
-                <!-- Auto for the label and * for the number, so the number is what
-                     right-aligns and the label cannot run underneath it. The other way
-                     round, a long count overlapped the label. -->
-                <Grid ColumnDefinitions="Auto,*">
-                  <TextBlock Grid.Column="0" Text="Gmail's daily limit" FontSize="12"
-                             Foreground="{DynamicResource Ink3}" VerticalAlignment="Center"/>
-                  <TextBlock Grid.Column="1" Text="{Binding QuotaCount}" Classes="mono" FontSize="12"
-                             HorizontalAlignment="Right" VerticalAlignment="Center"
+              <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="0,9,0,0">
+                <Grid ColumnDefinitions="*,Auto">
+                  <TextBlock Grid.Column="0" Text="Estimated cost" FontSize="12"
+                             Foreground="{DynamicResource Ink2}" VerticalAlignment="Center"/>
+                  <TextBlock Grid.Column="1" Text="{Binding CostTotal}" Classes="mono" FontSize="16"
                              Foreground="{DynamicResource Ink}"/>
                 </Grid>
-                <ProgressBar Minimum="0" Maximum="1" Value="{Binding QuotaFill}" Height="6"
-                             CornerRadius="3" Background="{DynamicResource Line}"
-                             Foreground="{DynamicResource ChEmail}"/>
-                <TextBlock Text="{Binding QuotaDetail}" FontSize="11.5" TextWrapping="Wrap"
-                           Foreground="{DynamicResource Ink3}"/>
-                <TextBlock Text="{Binding QuotaAdvice}" FontSize="11.5" TextWrapping="Wrap"
-                           Foreground="{DynamicResource Warn}" IsVisible="{Binding QuotaLoud}"/>
-                <TextBlock FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource Ink3}"
-                           Text="Only what this list sent — mail from the same account elsewhere counts too."/>
-              </StackPanel>
-            </Border>
-
-            <Border Classes="notice privacy" IsVisible="{Binding AnyUnreachable}">
-              <TextBlock Text="{Binding UnreachableLine}" FontSize="12" TextWrapping="Wrap"
+              </Border>
+              <TextBlock Text="{Binding CostLine}" FontSize="11.5" TextWrapping="Wrap"
                          Foreground="{DynamicResource Ink2}"/>
-            </Border>
-          </StackPanel>
-        </Border>
+              <TextBlock Text="{Binding PaceLine}" FontSize="11.5" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Ink2}" IsVisible="{Binding PaceLine.Length}"/>
+
+              <!-- Gmail's daily limit. IsVisible on the Border, never on the content:
+                   on the content the box still paints its background and padding and
+                   you get an empty panel. -->
+              <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0"
+                      Padding="0,9,0,0" IsVisible="{Binding QuotaShown}">
+                <StackPanel Spacing="6">
+                  <!-- Auto for the label and * for the number, so the number is what
+                       right-aligns and the label cannot run underneath it. -->
+                  <Grid ColumnDefinitions="Auto,*">
+                    <TextBlock Grid.Column="0" Text="Gmail's daily limit" FontSize="12"
+                               Foreground="{DynamicResource Ink2}" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="{Binding QuotaCount}" Classes="mono" FontSize="12"
+                               HorizontalAlignment="Right" VerticalAlignment="Center"
+                               Foreground="{DynamicResource Ink}"/>
+                  </Grid>
+                  <ProgressBar Minimum="0" Maximum="1" Value="{Binding QuotaFill}" Height="6"
+                               CornerRadius="3" Background="{DynamicResource Line}"
+                               Foreground="{DynamicResource ChEmail}"
+                               AutomationProperties.Name="Gmail daily limit used"/>
+                  <TextBlock Text="{Binding QuotaDetail}" FontSize="11.5" TextWrapping="Wrap"
+                             Foreground="{DynamicResource Ink2}"/>
+                  <TextBlock Text="{Binding QuotaAdvice}" FontSize="11.5" TextWrapping="Wrap"
+                             Foreground="{DynamicResource Warn}" IsVisible="{Binding QuotaLoud}"/>
+                  <TextBlock FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource Ink2}"
+                             Text="Only what this list sent — mail from the same account elsewhere counts too."/>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </Border>
+
+          <!-- What stops the send, and what only warns, beside the button. -->
+          <TextBlock Text="{Binding WhyNotSending}" FontSize="12.5" TextWrapping="Wrap"
+                     Foreground="{DynamicResource Crit}" IsVisible="{Binding HasWhyNot}"
+                     AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock Text="{Binding WarningLine}" FontSize="12.5" TextWrapping="Wrap"
+                     Foreground="{DynamicResource Warn}" IsVisible="{Binding HasWarning}"/>
+
+          <WrapPanel Orientation="Horizontal" ItemSpacing="9" LineSpacing="8"
+                     IsVisible="{Binding ShowSendButton}">
+            <Button Name="SendButton" Classes="primary" Content="{Binding SendLabel}"
+                    Command="{Binding SendCommand}" IsEnabled="{Binding CanSend}"/>
+            <Button Content="Send me a copy first" Command="{Binding SendMeACopyCommand}"
+                    IsEnabled="{Binding CanCopy}"
+                    ToolTip.Tip="Sends this exact message to your own email and mobile, the ways this send will go. Not recorded in Sent messages."/>
+          </WrapPanel>
+
+          <!-- Asking before a big send, in the window, where the button was. -->
+          <Border Classes="notice caution" IsVisible="{Binding Confirming}">
+            <StackPanel Spacing="8">
+              <TextBlock Text="{Binding ConfirmTitle}" FontSize="14" FontWeight="SemiBold"
+                         Foreground="{DynamicResource Ink}" TextWrapping="Wrap"/>
+              <TextBlock Text="{Binding ConfirmDetail}" FontSize="12.5" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Ink}"/>
+              <StackPanel Orientation="Horizontal" Spacing="9">
+                <Button Name="ConfirmSend" Classes="primary" Content="Send now" IsDefault="True"
+                        Command="{Binding ConfirmSendCommand}"/>
+                <Button Content="Go back" IsCancel="True" Command="{Binding GoBackCommand}"/>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <TextBlock Text="{Binding CopyLine}" FontSize="12" TextWrapping="Wrap"
+                     Foreground="{DynamicResource Ink2}" IsVisible="{Binding HasCopyLine}"
+                     AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock Text="{Binding Status}" TextWrapping="Wrap" FontSize="12.5"
+                     Foreground="{DynamicResource Crit}" IsVisible="{Binding HasStatus}"
+                     AutomationProperties.LiveSetting="Assertive"/>
+
+          <!-- The running send belongs to the window, not this screen, so it is read
+               from the session: leave and come back and it is still here. -->
+          <Border Classes="notice" IsVisible="{Binding Session.IsSending}">
+            <StackPanel Spacing="8">
+              <TextBlock Text="{Binding Session.ProgressLine}" FontSize="12.5" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Ink}"/>
+              <!-- What a screen reader reads out: only when another person is done, not
+                   every second of the countdown. -->
+              <TextBlock Text="{Binding Session.Announcement}" FontSize="12" FontWeight="SemiBold"
+                         Foreground="{DynamicResource Ink2}" AutomationProperties.LiveSetting="Polite"/>
+              <ProgressBar Minimum="0" Maximum="{Binding Session.Total}" Value="{Binding Session.Done}"
+                           Height="6" CornerRadius="3" Background="{DynamicResource Line}"
+                           Foreground="{DynamicResource Accent}"
+                           AutomationProperties.Name="How much of the send is done"/>
+              <Button Content="Stop sending" HorizontalAlignment="Left" Command="{Binding Session.StopCommand}"
+                      IsEnabled="{Binding !Session.Stopping}"
+                      ToolTip.Tip="Stops after the message being sent now. Everybody not reached yet is listed on Sent messages."/>
+            </StackPanel>
+          </Border>
+
+          <!-- How the last send went, coloured by how it went. -->
+          <Border Classes="notice" IsVisible="{Binding Session.HasResult}"
+                  Classes.caution="{Binding Session.ResultIsWarn}"
+                  Classes.privacy="{Binding Session.ResultIsCrit}">
+            <StackPanel Spacing="6">
+              <TextBlock Text="{Binding Session.ResultLine}" FontSize="12.5" TextWrapping="Wrap"
+                         FontWeight="SemiBold" Foreground="{DynamicResource Good}"
+                         IsVisible="{Binding Session.ResultIsGood}" AutomationProperties.LiveSetting="Polite"/>
+              <TextBlock Text="{Binding Session.ResultLine}" FontSize="12.5" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Ink}"
+                         IsVisible="{Binding Session.ResultIsWarn}" AutomationProperties.LiveSetting="Polite"/>
+              <TextBlock Text="{Binding Session.ResultLine}" FontSize="12.5" TextWrapping="Wrap"
+                         Foreground="{DynamicResource Crit}"
+                         IsVisible="{Binding Session.ResultIsCrit}" AutomationProperties.LiveSetting="Assertive"/>
+              <Button Content="Open Sent messages" HorizontalAlignment="Left" Padding="10,3" FontSize="12.5"
+                      Command="{Binding ShowSentCommand}" IsVisible="{Binding CanShowSent}"/>
+            </StackPanel>
+          </Border>
         </StackPanel>
       </ScrollViewer>
     </Grid>

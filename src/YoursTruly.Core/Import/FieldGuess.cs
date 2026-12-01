@@ -58,6 +58,50 @@ public static class FieldGuess
         (["sex"], ImportField.Ignore),
     ];
 
+    /// <summary>Words that make a heading about something other than the person on the
+    /// row: a team, a class, a school. "Team Name" is the team's name, not the
+    /// player's, and an "Age Group" or a "Cell Group" is a group. These headings are
+    /// offered as groups, which is what they are.</summary>
+    private static readonly HashSet<string> GroupWords =
+    [
+        "team", "group", "class", "school", "coach", "company", "division", "category", "bracket",
+    ];
+
+    /// <summary>Words that make a heading about somebody else: a parent's name is not
+    /// the child's. Their e-mail and phone are still kept as a guess — on a children's
+    /// roster the parent is exactly who a message goes to — but they lose to the
+    /// person's own when both are printed.</summary>
+    private static readonly HashSet<string> SomebodyElse =
+    [
+        "parent", "parents", "guardian", "guardians", "mother", "father", "mom", "mum", "dad",
+    ];
+
+    /// <summary>Words that make a heading a fact about the person rather than their
+    /// name: "Member Since", "Member ID", "Contact Preference".</summary>
+    private static readonly HashSet<string> NotTheName =
+    [
+        "since", "id", "number", "no", "preference", "preferences", "date", "joined",
+    ];
+
+    /// <summary>Words that are a name heading on their own but say little: a "Member"
+    /// column is the member, a "Member Status" column is not.</summary>
+    private static readonly HashSet<string> WeakNames = ["member", "person", "contact"];
+
+    /// <summary>Words that, beside a weak one, keep it a name: "Member Name", "Full Contact".</summary>
+    private static readonly HashSet<string> NameWords =
+        ["name", "names", "full", "preferred", "individual", "display"];
+
+    /// <summary>Somebody to ring in an emergency is, by definition, not the person on
+    /// the row, and nothing about them is worth importing as theirs.</summary>
+    private const string Emergency = "emergency";
+
+    /// <summary>Words that mark a second-best way of reaching somebody.</summary>
+    private static readonly HashSet<string> Secondary =
+    [
+        "work", "office", "business", "fax", "home", "landline", "secondary", "alternate",
+        "alternative", "other", "second", "2",
+    ];
+
     /// <summary>The field this heading names, or null when nothing recognises it.
     /// A null is not a failure — the import screen offers it as a group.</summary>
     public static ImportField? For(string? heading)
@@ -65,11 +109,74 @@ public static class FieldGuess
         var words = Words(heading);
         if (words.Count == 0) return null;
 
+        ImportField? found = null;
+        string[]? matched = null;
         foreach (var (phrase, field) in Known)
             if (Contains(words, phrase))
-                return field;
+            {
+                (found, matched) = (field, phrase);
+                break;
+            }
+        if (found is not { } guess) return null;
 
-        return null;
+        if (words.Contains(Emergency)) return ImportField.Ignore;
+
+        var aGroup = words.Any(GroupWords.Contains);
+        switch (guess)
+        {
+            case ImportField.Name or ImportField.FirstName or ImportField.LastName:
+                if (aGroup) return null;
+                if (words.Any(SomebodyElse.Contains) || words.Any(NotTheName.Contains)) return ImportField.Ignore;
+
+                // "Member", "Person" and "Contact" name a person only on their own or
+                // beside a word that says "name": a "Member Status" column is a status.
+                if (matched is [var only] && WeakNames.Contains(only)
+                    && words.Any(w => !WeakNames.Contains(w) && !NameWords.Contains(w)))
+                    return null;
+                break;
+
+            // "Age Group" is a group; "Cell Group" is a group and nobody's number.
+            case ImportField.Age or ImportField.Phone when aGroup:
+                return null;
+        }
+        return guess;
+    }
+
+    /// <summary>A first reading of every heading in a file at once.
+    ///
+    /// <see cref="Default"/> asks one heading at a time, so a file printing both a
+    /// "Home Phone" and a "Mobile" comes up with two phone columns, which the import
+    /// screen then refuses until somebody untangles them. Here, where two headings
+    /// claim a field only one column may have, the likeliest keeps it and the others
+    /// start as "Don't import" — a mobile over a landline, a person's own address over
+    /// a parent's, a plain "Email" over a qualified one. Still only a guess, shown and
+    /// changeable before anything is written.</summary>
+    public static IReadOnlyList<ImportField> Guess(IReadOnlyList<string> headings)
+    {
+        var fields = headings.Select(Default).ToArray();
+
+        foreach (var field in fields.Where(f => f.OnlyOnce()).Distinct().ToList())
+        {
+            var claimants = Enumerable.Range(0, fields.Length).Where(i => fields[i] == field).ToList();
+            if (claimants.Count < 2) continue;
+
+            var keep = claimants.OrderBy(i => Rank(headings[i], field)).ThenBy(i => i).First();
+            foreach (var i in claimants.Where(i => i != keep)) fields[i] = ImportField.Ignore;
+        }
+        return fields;
+    }
+
+    /// <summary>How unlikely a heading is to be the one column for its field: lower is
+    /// likelier. Of two otherwise equal claimants the plainer heading wins — "Email"
+    /// over "Newsletter Email".</summary>
+    private static int Rank(string heading, ImportField field)
+    {
+        var words = Words(heading);
+        var rank = 0;
+        if (words.Any(SomebodyElse.Contains)) rank += 4;
+        if (words.Any(Secondary.Contains)) rank += 2;
+        if (field is ImportField.Phone && words.Any(w => w is "mobile" or "cell" or "cellphone")) rank -= 1;
+        return rank * 10 + words.Count;
     }
 
     /// <summary>What to start the import screen with: the guess, or a group column for

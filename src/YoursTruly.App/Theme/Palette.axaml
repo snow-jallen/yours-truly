@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="https://github.com/avaloniaui"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:app="using:YoursTruly.App">
   <!--
     The brand is two colours and an ink: purple #694293, salmon #E9A186, plum #381F51,
     on cream #FCF3EE. Everything below is built out of those.
@@ -14,7 +15,20 @@
     The neutrals are warm rather than grey. A cool grey beside cream looks like a bug.
     In the dark they are warm charcoal, not plum: purple is the accent, and a page that
     is purple all over leaves the accent nothing to stand out against.
+
+    Every pair of these that is drawn one on the other is measured by AppearanceTests:
+    words at 4.5 to 1 or better, the edges of things you click at 3 to 1. The quiet ink
+    and the salmon used to be lighter and failed; they were darkened within their own
+    hue rather than swapped for something off-brand.
+
+    Fluent's accent is the computer's unless told otherwise — Windows blue, usually —
+    and every tick box, radio button and focus underline came out in a colour that is
+    not this app's. The two accents below are handed to Fluent in App.axaml, one per
+    theme (high contrast is built on Dark and takes its); Fluent works out the shades.
   -->
+  <Color x:Key="FluentAccentLight">#694293</Color>
+  <Color x:Key="FluentAccentDark">#8E6BBA</Color>
+
   <ResourceDictionary.ThemeDictionaries>
 
     <ResourceDictionary x:Key="Light">
@@ -24,14 +38,15 @@
       <SolidColorBrush x:Key="Surface3"   Color="#EBDFD8"/>
       <SolidColorBrush x:Key="Ink"        Color="#2E1A46"/>
       <SolidColorBrush x:Key="Ink2"       Color="#5E4A72"/>
-      <SolidColorBrush x:Key="Ink3"       Color="#8B7C9B"/>
+      <SolidColorBrush x:Key="Ink3"       Color="#6E6180"/>
       <SolidColorBrush x:Key="Line"       Color="#E6D9D2"/>
       <SolidColorBrush x:Key="Line2"      Color="#D6C6BC"/>
+      <SolidColorBrush x:Key="FieldLine"  Color="#8E7D74"/>
       <SolidColorBrush x:Key="Accent"     Color="#694293"/>
       <SolidColorBrush x:Key="AccentInk"  Color="#4E2E70"/>
       <SolidColorBrush x:Key="AccentSoft" Color="#EDE3F8"/>
       <SolidColorBrush x:Key="OnAccent"   Color="#FFFFFF"/>
-      <SolidColorBrush x:Key="Good"       Color="#2C7A50"/>
+      <SolidColorBrush x:Key="Good"       Color="#276E48"/>
       <SolidColorBrush x:Key="GoodSoft"   Color="#DCEEE3"/>
       <SolidColorBrush x:Key="Warn"       Color="#8A5A0B"/>
       <SolidColorBrush x:Key="WarnSoft"   Color="#F7EACF"/>
@@ -39,10 +54,12 @@
       <SolidColorBrush x:Key="CritSoft"   Color="#F7DDE2"/>
       <SolidColorBrush x:Key="ChEmail"    Color="#694293"/>
       <SolidColorBrush x:Key="ChEmailSoft" Color="#EDE3F8"/>
-      <SolidColorBrush x:Key="ChText"     Color="#BE6337"/>
+      <SolidColorBrush x:Key="ChText"     Color="#A3542D"/>
       <SolidColorBrush x:Key="ChTextSoft" Color="#FAE5D9"/>
       <SolidColorBrush x:Key="ChVoice"    Color="#381F51"/>
       <SolidColorBrush x:Key="ChVoiceSoft" Color="#E5DCEE"/>
+      <!-- Dims the window behind something that has to be answered first. -->
+      <SolidColorBrush x:Key="Scrim"      Color="#99000000"/>
     </ResourceDictionary>
 
     <ResourceDictionary x:Key="Dark">
@@ -52,9 +69,10 @@
       <SolidColorBrush x:Key="Surface3"   Color="#312B2C"/>
       <SolidColorBrush x:Key="Ink"        Color="#F5EEEA"/>
       <SolidColorBrush x:Key="Ink2"       Color="#C4B8B3"/>
-      <SolidColorBrush x:Key="Ink3"       Color="#8F8480"/>
+      <SolidColorBrush x:Key="Ink3"       Color="#A0948F"/>
       <SolidColorBrush x:Key="Line"       Color="#2F292A"/>
       <SolidColorBrush x:Key="Line2"      Color="#423A3A"/>
+      <SolidColorBrush x:Key="FieldLine"  Color="#7A6E69"/>
       <SolidColorBrush x:Key="Accent"     Color="#BB9FDF"/>
       <SolidColorBrush x:Key="AccentInk"  Color="#D4C0EF"/>
       <SolidColorBrush x:Key="AccentSoft" Color="#2C2433"/>
@@ -71,6 +89,43 @@
       <SolidColorBrush x:Key="ChTextSoft" Color="#35251D"/>
       <SolidColorBrush x:Key="ChVoice"    Color="#B3A6C2"/>
       <SolidColorBrush x:Key="ChVoiceSoft" Color="#29242C"/>
+      <!-- Dims the window behind something that has to be answered first. -->
+      <SolidColorBrush x:Key="Scrim"      Color="#99000000"/>
+    </ResourceDictionary>
+
+    <!-- When the computer is set to high contrast, the brand gives way: black, white,
+         and the yellow and cyan high-contrast themes use for links and selection.
+         Somebody who has asked their whole computer for this has said what they need,
+         and a purple that "nearly" meets it is not it. See Looks.Apply. -->
+    <ResourceDictionary x:Key="{x:Static app:Looks.HighContrast}">
+      <SolidColorBrush x:Key="Ground"     Color="#000000"/>
+      <SolidColorBrush x:Key="Surface"    Color="#000000"/>
+      <SolidColorBrush x:Key="Surface2"   Color="#000000"/>
+      <SolidColorBrush x:Key="Surface3"   Color="#1A1A1A"/>
+      <SolidColorBrush x:Key="Ink"        Color="#FFFFFF"/>
+      <SolidColorBrush x:Key="Ink2"       Color="#FFFFFF"/>
+      <SolidColorBrush x:Key="Ink3"       Color="#FFFFFF"/>
+      <SolidColorBrush x:Key="Line"       Color="#FFFFFF"/>
+      <SolidColorBrush x:Key="Line2"      Color="#FFFFFF"/>
+      <SolidColorBrush x:Key="FieldLine"  Color="#FFFFFF"/>
+      <SolidColorBrush x:Key="Accent"     Color="#1AEBFF"/>
+      <SolidColorBrush x:Key="AccentInk"  Color="#FFFF00"/>
+      <SolidColorBrush x:Key="AccentSoft" Color="#000000"/>
+      <SolidColorBrush x:Key="OnAccent"   Color="#000000"/>
+      <SolidColorBrush x:Key="Good"       Color="#3FF23F"/>
+      <SolidColorBrush x:Key="GoodSoft"   Color="#000000"/>
+      <SolidColorBrush x:Key="Warn"       Color="#FFFF00"/>
+      <SolidColorBrush x:Key="WarnSoft"   Color="#000000"/>
+      <SolidColorBrush x:Key="Crit"       Color="#FF8F8F"/>
+      <SolidColorBrush x:Key="CritSoft"   Color="#000000"/>
+      <SolidColorBrush x:Key="ChEmail"    Color="#1AEBFF"/>
+      <SolidColorBrush x:Key="ChEmailSoft" Color="#000000"/>
+      <SolidColorBrush x:Key="ChText"     Color="#FFFF00"/>
+      <SolidColorBrush x:Key="ChTextSoft" Color="#000000"/>
+      <SolidColorBrush x:Key="ChVoice"    Color="#FFFFFF"/>
+      <SolidColorBrush x:Key="ChVoiceSoft" Color="#000000"/>
+      <!-- Dims the window behind something that has to be answered first. -->
+      <SolidColorBrush x:Key="Scrim"      Color="#99000000"/>
     </ResourceDictionary>
 
   </ResourceDictionary.ThemeDictionaries>

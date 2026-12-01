@@ -47,4 +47,26 @@ public sealed class FollowUpTests
         Assert.Equal(old, FollowUp.Unsign(old, Jonathan));
         Assert.Equal("Practice is Friday.", FollowUp.Unsign("Practice is Friday.", null));
     }
+
+    [Fact]
+    public void A_retry_says_who_it_ticked_and_that_nobody_else_is()
+    {
+        var before = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo("en-US");
+        try
+        {
+            Assert.Equal("Ticked the 5 people this didn’t reach on 3 Oct. Everyone else is unticked.",
+                FollowUp.Retry(5, new DateTime(2026, 10, 3), Today));
+            Assert.StartsWith("Ticked the 1 person", FollowUp.Retry(1, Today, Today), StringComparison.Ordinal);
+        }
+        finally { CultureInfo.CurrentCulture = before; }
+    }
+
+    [Fact]
+    public void People_who_may_have_it_are_mentioned_and_left_to_the_user()
+    {
+        Assert.Equal("", FollowUp.MaybeHaveIt(0));
+        Assert.Equal("3 may already have it (nobody could tell whether their copy went — see Sent messages) — tick them to send again.",
+            FollowUp.MaybeHaveIt(3));
+    }
 }

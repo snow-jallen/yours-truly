@@ -512,6 +512,26 @@ public sealed class UserInterfaceTests : IDisposable
         Assert.IsType<GroupsViewModel>(model.Current);
     }, _folder);
 
+    /// <summary>Alt and the underlined letter moves along the rail, for anybody who
+    /// would rather not reach for the mouse.</summary>
+    [Fact]
+    public Task The_rail_can_be_reached_from_the_keyboard() => InWindow(async (window, model) =>
+    {
+        await model.ShowPeopleAsync();
+        window.Focus();
+
+        window.KeyPressQwerty(Avalonia.Input.PhysicalKey.M, Avalonia.Input.RawInputModifiers.Alt);
+        window.KeyReleaseQwerty(Avalonia.Input.PhysicalKey.M, Avalonia.Input.RawInputModifiers.Alt);
+        for (var i = 0; i < 20 && model.Current is not HistoryViewModel; i++)
+        {
+            Dispatcher.UIThread.RunJobs();
+            await Task.Yield();
+        }
+
+        Assert.IsType<HistoryViewModel>(model.Current);
+        Assert.True(window.FindControl<RadioButton>("NavHistory")!.IsChecked);
+    }, _folder);
+
     [Fact]
     public Task Importing_is_a_button_on_people_rather_than_a_place_on_the_rail() =>
         InWindow(async (window, model) =>
@@ -684,7 +704,7 @@ public sealed class UserInterfaceTests : IDisposable
 
             await model.ShowSendAsync();
             var send = (SendViewModel)model.Current;
-            send.SendVia = "Everyone by text";
+            send.SendVia = SendVia.Text;
 
             Assert.True(send.TextCount > 1, "the fixture needs more than one text for a gap to exist");
             Assert.Equal(paced, send.PaceLine.Length > 0);
@@ -766,10 +786,7 @@ public sealed class UserInterfaceTests : IDisposable
     /// <summary>The lists are the point of these screens, so they take whatever room
     /// the window has rather than a height picked in advance. Asserted by measuring,
     /// because a fixed height looks perfectly fine until somebody maximises.</summary>
-    [Theory(Skip = "Never actually ran until the InWindow helper was fixed; the scroller does " +
-        "grow when the window grows, but by exactly 400px where the assertion requires strictly " +
-        "more than 400px of growth - possibly a threshold slightly too tight rather than a real " +
-        "layout regression. Pre-existing - needs triage.")]
+    [Theory]
     [InlineData("people", "PeopleScroller")]
     [InlineData("send", "RecipientScroller")]
     public Task A_list_grows_with_the_window(string screen, string scroller) =>
@@ -789,8 +806,26 @@ public sealed class UserInterfaceTests : IDisposable
 
             Assert.True(large.Height > small.Height + 250,
                 $"{scroller} was {small.Height:0} tall in a 700px window and {large.Height:0} in a 1050px one");
-            Assert.True(large.Width > small.Width + 400,
+            // Most of the extra 500px, not all of it: on Send the message column takes a
+            // share too, up to its 400px cap, so it has room at the smallest window.
+            Assert.True(large.Width > small.Width + 300,
                 $"{scroller} was {small.Width:0} wide in a 1000px window and {large.Width:0} in a 1500px one");
+        }, _folder);
+
+    /// <summary>At the smallest window the filters wrap onto several lines; the list of
+    /// people must still get room of its own rather than being pushed off the bottom.</summary>
+    [Fact]
+    public Task The_smallest_window_still_shows_people_to_send_to() =>
+        InWindow(async (window, model) =>
+        {
+            await model.ShowSendAsync();
+            Resize(window, 900, 540);
+
+            var list = Scroller(window, "RecipientScroller");
+            Assert.True(list.Bounds.Height >= 150,
+                $"the recipient list was squeezed to {list.Bounds.Height:0}px");
+            Assert.True(list.Bounds.Width >= 300,
+                $"the recipient list was {list.Bounds.Width:0}px wide, too narrow for a name and its chips");
         }, _folder);
 
     /// <summary>Who it goes to sits beside what to say, so writing a message never
@@ -919,13 +954,20 @@ public sealed class UserInterfaceTests : IDisposable
             Assert.Equal("Send to 0 people", send.SendLabel);
             Assert.True(send.AnyUnreachable);
 
-            send.SendVia = "Everyone by text";
+            send.SendVia = SendVia.Text;
             Assert.Equal("Send to 1 person", send.SendLabel);
             Assert.Equal(1, send.TextCount);
             Assert.False(send.AnyUnreachable);
 
+            // Every option does what it says — calling everyone once did nothing at all.
+            send.SendVia = SendVia.Call;
+            Assert.Equal(1, send.VoiceCount);
+            Assert.Equal(0, send.TextCount);
+            send.SendVia = SendVia.Email;
+            Assert.Equal(1, send.EmailCount);
+
             // Or set it on the row, which sticks for next time.
-            send.SendVia = SendViewModel.EachPersonsChoice;
+            send.SendVia = SendVia.EachPersonsChoice;
             await row.ChooseEmailCommand.ExecuteAsync(null);
             Assert.True(row.Channels.Has(Channel.Email));
             Assert.Equal(1, send.EmailCount);
@@ -1090,7 +1132,7 @@ public sealed class UserInterfaceTests : IDisposable
 
             await groups.Members[0].ActCommand.ExecuteAsync(null);
             Assert.Equal(2, groups.Members.Count);
-            Assert.Contains("still in the directory", groups.Status, StringComparison.Ordinal);
+            Assert.Contains("still on your list", groups.Status, StringComparison.Ordinal);
 
             // A second group with the same name is refused by pointing at the first.
             groups.NewGroupName = "choir";
@@ -1361,7 +1403,7 @@ public sealed class UserInterfaceTests : IDisposable
             Assert.False(setup.IsDirty);
             Assert.Equal("Everything here is saved.", setup.SaveHint);
 
-            setup.Signature = "Jonathan Allen";
+            setup.DisplayName = "Jonathan";
             Assert.True(setup.IsDirty);
             Assert.Contains("not saved", setup.SaveHint, StringComparison.Ordinal);
 

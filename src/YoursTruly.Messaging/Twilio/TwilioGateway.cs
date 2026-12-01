@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using YoursTruly.Messaging.Settings;
 using Twilio.Clients;
+using Twilio.Http;
 using Twilio.Rest.Api.V2010.Account;
 using Twilio.Types;
 
@@ -25,9 +27,22 @@ public interface ITwilioGateway
     Task<string?> LatestRecordingUrlAsync(string callSid, CancellationToken ct);
 }
 
-public sealed class TwilioGateway(TwilioSettings settings) : ITwilioGateway
+public sealed class TwilioGateway : ITwilioGateway
 {
-    private ITwilioRestClient Client => new TwilioRestClient(settings.AccountSid, settings.AuthToken);
+    /// <summary>One Twilio client per account, kept: a client is a connection pool, and
+    /// making a new one for every text in a send of four hundred is four hundred pools.</summary>
+    private static readonly ConcurrentDictionary<(string Sid, string Token), ITwilioRestClient> Clients = new();
+
+    private readonly ITwilioRestClient _client;
+
+    public TwilioGateway(TwilioSettings settings, System.Net.Http.HttpClient? http = null) =>
+        _client = Clients.GetOrAdd((settings.AccountSid, settings.AuthToken), key =>
+            new TwilioRestClient(key.Sid, key.Token,
+                httpClient: new SystemNetHttpClient(http ?? MessageSenders.Http)));
+
+    public static TwilioGateway For(TwilioSettings settings, System.Net.Http.HttpClient? http = null) => new(settings, http);
+
+    private ITwilioRestClient Client => _client;
 
     public async Task<string> SendTextAsync(
         string from, string? messagingServiceSid, string to, string body, CancellationToken ct)

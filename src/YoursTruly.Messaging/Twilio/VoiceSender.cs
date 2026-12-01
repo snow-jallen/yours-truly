@@ -26,12 +26,12 @@ public sealed class VoiceSender(ITwilioGateway gateway, TwilioSettings settings)
         string address, OutgoingMessage message, CancellationToken cancellation = default)
     {
         if (!settings.IsComplete)
-            return SendOutcome.Failed(
+            return SendOutcome.Stopped(
                 "Yours Truly has no Twilio account to call from yet. Add your Account SID, Auth Token and Twilio number on the Setup screen.");
 
         var twiml = TwimlFor(message);
         if (twiml is null)
-            return SendOutcome.Failed(
+            return SendOutcome.Stopped(
                 "There is nothing for this call to play. On the Send screen either record yourself reading the message, or switch on reading it aloud.");
 
         if (!PhoneNumbers.IsDiallable(address))
@@ -48,7 +48,7 @@ public sealed class VoiceSender(ITwilioGateway gateway, TwilioSettings settings)
         }
         catch (Exception failure)
         {
-            return SendOutcome.Failed(TwilioProblem.Explain(failure, address, settings));
+            return TwilioProblem.Outcome(failure, address, settings);
         }
     }
 
@@ -59,7 +59,7 @@ public sealed class VoiceSender(ITwilioGateway gateway, TwilioSettings settings)
 
         var destination = string.IsNullOrWhiteSpace(address) ? settings.TestNumber : address.Trim();
         if (string.IsNullOrWhiteSpace(destination))
-            return CredentialCheck.Broken("Add your own mobile number on the Setup screen so Yours Truly has somewhere to call.");
+            return CredentialCheck.Broken("Type your own mobile number into \u2018Your mobile\u2019 at the top of the Setup screen, so the test call has somewhere to go.");
 
         var outcome = await SendAsync(
             destination,

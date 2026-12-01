@@ -1,3 +1,4 @@
+using MailKit;
 using YoursTruly.Messaging.Settings;
 using MailKit.Net.Smtp;
 using MailKit.Security;

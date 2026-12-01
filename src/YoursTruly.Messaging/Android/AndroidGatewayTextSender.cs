@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using YoursTruly.Core.Diagnostics;
 using YoursTruly.Core.Domain;
 using YoursTruly.Messaging.Settings;
 using YoursTruly.Messaging.Twilio;
@@ -19,6 +20,10 @@ namespace YoursTruly.Messaging.Android;
 /// ward or a committee rather than all 427 people.</summary>
 public sealed class AndroidGatewayTextSender(HttpClient http, AndroidGatewaySettings settings) : IMessageSender
 {
+    /// <summary>How long the phone has to answer. It is on the same network and only
+    /// queues the text, so this is generous.</summary>
+    public static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+
     public Channel Channel => Channel.Text;
 
     public bool IsConfigured => settings.IsComplete;
@@ -27,15 +32,27 @@ public sealed class AndroidGatewayTextSender(HttpClient http, AndroidGatewaySett
         string address, OutgoingMessage message, CancellationToken cancellation = default)
     {
         if (!IsConfigured)
-            return SendOutcome.Failed(
+            return SendOutcome.Stopped(
                 "Yours Truly does not know where your phone is yet. Open the SMS Gateway app, turn Local Server on, and copy its address and sign-in details onto the Setup screen.");
 
         if (!PhoneNumbers.IsDiallable(address))
             return SendOutcome.Failed(PhoneNumbers.Complaint(address));
 
+        // The gateway signs in with a username and password in every request, and over
+        // http:// anybody between here and the phone can read them. That is fine across
+        // a home network and not across the internet.
+        if (!Uri.TryCreate(Endpoint, UriKind.Absolute, out var endpoint))
+            return SendOutcome.Stopped(
+                "The phone's address on the Setup screen is not one Yours Truly can use. Copy it again from the SMS Gateway app — it looks like http://192.168.1.44:8080.");
+        if (!PlainHttp.IsSafe(endpoint))
+            return SendOutcome.Stopped(
+                "Your phone's address is not on your own network, and texting through the phone is only for a trusted home network: over the internet its password would travel unprotected. Use the address the SMS Gateway app shows while the phone is on the same Wi-Fi as this computer, or a Tailscale address.");
+
+        using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        patience.CancelAfter(Patience);
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint)
+            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
             {
                 Content = JsonContent.Create(new
                 {
@@ -45,25 +62,38 @@ public sealed class AndroidGatewayTextSender(HttpClient http, AndroidGatewaySett
             };
             request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Credentials);
 
-            using var response = await http.SendAsync(request, cancellation);
-            var body = await response.Content.ReadAsStringAsync(cancellation);
+            using var response = await http.SendAsync(request, patience.Token);
+            var body = await response.Content.ReadAsStringAsync(patience.Token);
 
-            return response.IsSuccessStatusCode
-                ? SendOutcome.Sent(IdFrom(body))
-                : SendOutcome.Failed(Explain(response.StatusCode, body, address));
+            if (response.IsSuccessStatusCode) return SendOutcome.Sent(IdFrom(body));
+
+            // What the phone said goes to the log, masked, and nowhere else.
+            Log.Record("android.refused", Log.Details(
+                ("status", (int)response.StatusCode), ("said", Redact.Failure(Trim(body)))));
+            return Explain(response.StatusCode, address);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             throw;
         }
+        catch (HttpRequestException failure) when (NeverArrived.Is(failure))
+        {
+            return SendOutcome.Stopped(
+                $"Yours Truly could not reach your phone at {settings.BaseUrl}. Check the phone is awake, on the same Wi-Fi as this computer, and that the SMS Gateway app still shows Local Server as on — its address changes when it rejoins the network.");
+        }
         catch (Exception failure) when (failure is HttpRequestException or TimeoutException or OperationCanceledException)
         {
-            return SendOutcome.Failed(
-                $"Yours Truly could not reach your phone at {settings.BaseUrl}. Check the phone is awake, on the same Wi-Fi as this computer, and that the SMS Gateway app still shows Local Server as on — its address changes when it rejoins the network.");
+            // The request may have reached the phone and been queued before the answer
+            // was lost, so this is not a failure that "Try again" should send twice.
+            return SendOutcome.Unknown(
+                $"Your phone stopped answering while it was being asked to text {address.Trim()}, so it may or may not have sent it. Look in the phone's Messages app before sending to this person again, and check the phone is awake and on the same Wi-Fi as this computer.")
+                with { StopsRoute = true };
         }
         catch (Exception failure)
         {
-            return SendOutcome.Failed($"Yours Truly could not reach your phone. {failure.Message}");
+            Log.Failure("android.send", failure);
+            return SendOutcome.Stopped(
+                "Yours Truly could not reach your phone. Check the address on the Setup screen matches what the SMS Gateway app shows, then try again.");
         }
     }
 
@@ -73,7 +103,7 @@ public sealed class AndroidGatewayTextSender(HttpClient http, AndroidGatewaySett
             return CredentialCheck.Broken("Fill in your phone's address and sign-in details first, then try again.");
 
         if (string.IsNullOrWhiteSpace(address))
-            return CredentialCheck.Broken("Add your own mobile number on the Setup screen so Yours Truly has somewhere to send the test.");
+            return CredentialCheck.Broken("Type your own mobile number into \u2018Your mobile\u2019 at the top of the Setup screen, so the test has somewhere to go.");
 
         var outcome = await SendAsync(
             address,
@@ -85,7 +115,17 @@ public sealed class AndroidGatewayTextSender(HttpClient http, AndroidGatewaySett
             : CredentialCheck.Broken(outcome.Error ?? "Your phone would not send the test message.");
     }
 
-    private string Endpoint => $"{settings.BaseUrl.TrimEnd('/')}/message";
+    /// <summary>The address as the app shows it, tolerating a trailing slash, spaces,
+    /// and a missing http:// on the front.</summary>
+    private string Endpoint
+    {
+        get
+        {
+            var root = settings.BaseUrl.Trim().TrimEnd('/');
+            if (!root.Contains("://", StringComparison.Ordinal)) root = $"http://{root}";
+            return $"{root}/message";
+        }
+    }
 
     private string Credentials =>
         Convert.ToBase64String(Encoding.UTF8.GetBytes($"{settings.Username}:{settings.Password}"));
@@ -104,18 +144,21 @@ public sealed class AndroidGatewayTextSender(HttpClient http, AndroidGatewaySett
         }
     }
 
-    private static string Explain(HttpStatusCode status, string body, string address) => status switch
+    /// <summary>Plain sentences only. What the gateway app said is in the log; it is its
+    /// own jargon and a status number, and neither tells anybody what to do.</summary>
+    private static SendOutcome Explain(HttpStatusCode status, string address) => status switch
     {
-        HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden =>
-            "Your phone did not accept the username and password. The SMS Gateway app shows them under Local Server — it changes them if you reinstall it.",
+        HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => SendOutcome.Stopped(
+            "Your phone did not accept the username and password. The SMS Gateway app shows them under Local Server — it changes them if you reinstall it."),
 
-        HttpStatusCode.NotFound =>
-            "That address reached something, but not the SMS Gateway app. Check the address on the Setup screen matches what the app shows, including the port.",
+        HttpStatusCode.NotFound => SendOutcome.Stopped(
+            "That address reached something, but not the SMS Gateway app. Check the address on the Setup screen matches what the app shows, including the port."),
 
-        HttpStatusCode.BadRequest =>
-            $"Your phone refused to send to {address}. It said: {Trim(body)}",
+        HttpStatusCode.BadRequest => SendOutcome.Failed(
+            $"Your phone refused to send to {address}. Check the number on this person's page; if it is right, open the SMS Gateway app on the phone and look for what went wrong there."),
 
-        _ => $"Your phone would not send to {address}. It said: {(int)status} {Trim(body)}",
+        _ => SendOutcome.Failed(
+            $"Your phone would not send to {address}. Open the SMS Gateway app on the phone, check Local Server is still on and the app is up to date, and try again."),
     };
 
     private static string Trim(string body) =>

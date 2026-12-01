@@ -31,6 +31,44 @@ public sealed class AudienceTests
     }
 
     [Fact]
+    public void Search_ignores_accents_and_which_apostrophe_was_typed()
+    {
+        var people = new[] { Person("Ashby", "Zoë"), Person("O’Brien", "Niamh"), Person("Quilley", "Barnaby") };
+
+        Assert.Equal(["Ashby"], Names(Audience.Select(people, new AudienceFilter { Search = "zoe" })));
+        Assert.Equal(["O’Brien"], Names(Audience.Select(people, new AudienceFilter { Search = "o'brien" })));
+    }
+
+    [Fact]
+    public void Accented_names_sort_among_the_plain_ones()
+    {
+        var people = new[] { Person("Zimmer", "Ann"), Person("Émond", "Luc"), Person("Ford", "Ed") };
+        Assert.Equal(["Émond", "Ford", "Zimmer"], Names(Audience.Select(people)));
+    }
+
+    /// <summary>Pressing NAME a second time turns the list round. It did not: every name
+    /// had the same sort key, so reversing them changed nothing while the heading's
+    /// arrow said it had.</summary>
+    [Fact]
+    public void Sorting_by_name_twice_turns_the_list_round()
+    {
+        var people = new[] { Person("Zimmer", "Ann"), Person("Émond", "Luc"), Person("Ford", "Ed") };
+        Assert.Equal(["Zimmer", "Ford", "Émond"],
+            Names(Audience.Select(people, sort: AudienceSort.ByName.Reversed())));
+    }
+
+    [Theory]
+    [InlineData("O'Brien", "O’Brien")]
+    [InlineData("Zoë", "Zoe")]
+    [InlineData("Mary  Ann", "mary ann")]
+    [InlineData("Smith-Jones", "Smith–Jones")]
+    [InlineData(" Ångström ", "angstrom")]
+    public void A_name_typed_two_ways_folds_to_one(string one, string other)
+    {
+        Assert.Equal(TextFold.Fold(one), TextFold.Fold(other));
+    }
+
+    [Fact]
     public void Search_looks_at_the_name_the_email_and_the_phone()
     {
         var people = new[]

@@ -2,7 +2,11 @@ using YoursTruly.Core.Domain;
 
 namespace YoursTruly.Messaging;
 
-public enum SendStatus { Sent = 1, Failed = 2, Skipped = 3 }
+/// <summary><see cref="Unknown"/> is for a message that was handed over and then lost
+/// track of — a timeout after the request arrived, a connection dropped while waiting
+/// for the answer, an answer that could not be checked. It may have gone, so it is
+/// neither a failure (which "Try again" would send twice) nor a success.</summary>
+public enum SendStatus { Sent = 1, Failed = 2, Skipped = 3, Unknown = 4 }
 
 public sealed record SendOutcome(SendStatus Status, string? ProviderMessageId, string? Error, long? CostMicros)
 {
@@ -13,6 +17,25 @@ public sealed record SendOutcome(SendStatus Status, string? ProviderMessageId, s
     public static SendOutcome Failed(string message) => new(SendStatus.Failed, null, message, null);
 
     public static SendOutcome Skipped(string why) => new(SendStatus.Skipped, null, why, null);
+
+    /// <summary>The message may or may not have gone. Only for when it may really have
+    /// gone — a request that never arrived anywhere is <see cref="Failed"/>. The message
+    /// is shown to the user, so it says to look before sending to this person again.</summary>
+    public static SendOutcome Unknown(string message) => new(SendStatus.Unknown, null, message, null);
+
+    /// <summary>A failure that will happen to every message on this route until somebody
+    /// fixes something — a wrong password, a spent daily allowance, a route not set up —
+    /// so carrying on through the rest of the list would only fail again for each of
+    /// them.</summary>
+    public static SendOutcome Stopped(string message) => Failed(message) with { StopsRoute = true };
+
+    /// <summary>True when nothing else should be tried on this route until somebody
+    /// fixes what <see cref="Error"/> describes.</summary>
+    public bool StopsRoute { get; init; }
+
+    /// <summary>A fixed word for what kind of failure this was, for passing between
+    /// computers. Never shown: <see cref="Error"/> is the sentence for that.</summary>
+    public string? Reason { get; init; }
 }
 
 /// <summary>One message, in every form a channel might need.

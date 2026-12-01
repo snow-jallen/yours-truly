@@ -41,17 +41,34 @@ public sealed class BlueBubblesTextSender(HttpClient http, BlueBubblesSettings s
         string address, OutgoingMessage message, CancellationToken cancellation = default)
     {
         if (!IsConfigured)
-            return SendOutcome.Failed(
+            return SendOutcome.Stopped(
                 "Yours Truly does not know where your Mac is yet. Copy the address and the server password from BlueBubbles Server on that Mac onto the Setup screen.");
 
         if (!PhoneNumbers.IsDiallable(address))
             return SendOutcome.Failed(PhoneNumbers.Complaint(address));
 
+        // BlueBubbles takes its password in the address of every request, so over
+        // http:// to somewhere on the internet anybody along the way could read it.
+        if (!Uri.TryCreate(Root, UriKind.Absolute, out var root))
+            return SendOutcome.Stopped(
+                "The address on the Setup screen is not one Yours Truly can use. Copy the Server Address from BlueBubbles Server on the Mac again.");
+        if (!PlainHttp.IsSafe(root))
+            return SendOutcome.Stopped(
+                "That BlueBubbles address starts with http:// and is not on your own network, so the server password would cross the internet unprotected. Use the https:// address BlueBubbles Server shows (Cloudflare, Ngrok or Zrok), or the Mac's Tailscale address.");
+
         var number = address.Trim();
+        using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        patience.CancelAfter(Patience);
+        var token = patience.Token;
+
+        // Set once a send request is on its way. Before then a failure has sent
+        // nothing; after it, the Mac may have the request, and a lost answer is not
+        // a failure that "Try again" should send twice.
+        var handedOver = false;
         try
         {
-            var asked = await AskWhichServiceAsync(number, cancellation);
-            if (asked.Refusal is { } refused) return SendOutcome.Failed(refused);
+            var asked = await AskWhichServiceAsync(number, token);
+            if (asked.Refusal is { } refused) return refused;
 
             // Apple answered, so there is exactly one right way to send. Without the
             // Private API there is no asking, so iMessage is tried and a refusal falls
@@ -62,7 +79,8 @@ public sealed class BlueBubblesTextSender(HttpClient http, BlueBubblesSettings s
             SendOutcome outcome = SendOutcome.Failed("Nothing was sent.");
             for (var i = 0; i < services.Length; i++)
             {
-                var (result, worthRetrying) = await SendOnceAsync(services[i], number, message.Body, method, cancellation);
+                handedOver = true;
+                var (result, worthRetrying) = await SendOnceAsync(services[i], number, message.Body, method, token);
                 outcome = result;
                 if (result.Status == SendStatus.Sent || !worthRetrying) break;
             }
@@ -72,19 +90,24 @@ public sealed class BlueBubblesTextSender(HttpClient http, BlueBubblesSettings s
         {
             throw;
         }
-        catch (TaskCanceledException)
+        catch (OperationCanceledException)
         {
-            return SendOutcome.Failed(TookTooLong(number));
+            return handedOver ? SendOutcome.Unknown(TookTooLong(number)) : SendOutcome.Failed(TookTooLong(number));
+        }
+        catch (HttpRequestException failure) when (!handedOver || NeverArrived.Is(failure))
+        {
+            return SendOutcome.Stopped(Unreachable);
         }
         catch (HttpRequestException)
         {
-            return SendOutcome.Failed(Unreachable);
+            return SendOutcome.Unknown(
+                $"The connection to your Mac dropped while it was sending to {number}, so Messages may or may not have sent it — look in Messages on the Mac before sending to this person again.");
         }
         catch (Exception)
         {
-            // Not the exception's own words: they can quote the request, and the request
-            // carries the server password.
-            return SendOutcome.Failed(
+            // Not the exception's own words, and not into the log either: they can quote
+            // the request, and the request carries the server password.
+            return SendOutcome.Stopped(
                 $"Yours Truly could not reach BlueBubbles at {settings.ServerUrl.Trim()}. Check the address on the Setup screen.");
         }
     }
@@ -95,7 +118,7 @@ public sealed class BlueBubblesTextSender(HttpClient http, BlueBubblesSettings s
             return CredentialCheck.Broken("Fill in the address and server password from BlueBubbles Server first, then try again.");
 
         if (string.IsNullOrWhiteSpace(address))
-            return CredentialCheck.Broken("Add your own mobile number on the Setup screen so Yours Truly has somewhere to send the test.");
+            return CredentialCheck.Broken("Type your own mobile number into \u2018Your mobile\u2019 at the top of the Setup screen, so the test has somewhere to go.");
 
         var outcome = await SendAsync(
             address,
@@ -109,7 +132,7 @@ public sealed class BlueBubblesTextSender(HttpClient http, BlueBubblesSettings s
 
     // --- the two requests ----------------------------------------------------------
 
-    private sealed record Asked(string? Service, string? Refusal);
+    private sealed record Asked(string? Service, SendOutcome? Refusal);
 
     /// <summary>Asks Apple, through BlueBubbles, whether this number has iMessage. Only
     /// the Private API can answer; without it the server refuses the question, which
@@ -161,12 +184,16 @@ public sealed class BlueBubblesTextSender(HttpClient http, BlueBubblesSettings s
         var answer = await response.Content.ReadAsStringAsync(cancellation);
 
         if (response.IsSuccessStatusCode) return (SendOutcome.Sent(IdFrom(answer)), false);
-        if (Refusal(response.StatusCode) is { } refused) return (SendOutcome.Failed(refused), false);
-        if (response.StatusCode == HttpStatusCode.GatewayTimeout) return (SendOutcome.Failed(TookTooLong(number)), false);
+
+        // Something between here and the Mac gave up waiting for it after passing the
+        // request on — Cloudflare's 524 says exactly that. The Mac may yet send it.
+        if (response.StatusCode is HttpStatusCode.GatewayTimeout || (int)response.StatusCode == 524)
+            return (SendOutcome.Unknown(TookTooLong(number)), false);
+        if (Refusal(response.StatusCode) is { } refused) return (refused, false);
 
         if (response.StatusCode == HttpStatusCode.InternalServerError)
         {
-            if (GaveUpWaiting(answer)) return (SendOutcome.Failed(TookTooLong(number)), false);
+            if (GaveUpWaiting(answer)) return (SendOutcome.Unknown(TookTooLong(number)), false);
             return (SendOutcome.Failed(
                 $"Messages on your Mac would not send to {number}. If that person has no iMessage, your iPhone has to be on, online, and set up to forward text messages to that Mac — on the phone, Settings, Apps, Messages, Text Message Forwarding."),
                 true);
@@ -191,6 +218,10 @@ public sealed class BlueBubblesTextSender(HttpClient http, BlueBubblesSettings s
         }
     }
 
+    /// <summary>The password goes in the query because that is where every version of
+    /// BlueBubbles Server reads it. So this address is never logged or shown anywhere,
+    /// and it is only ever sent over https:// or within the user's own network — see
+    /// <see cref="PlainHttp"/>.</summary>
     private string Endpoint(string path, params (string Name, string Value)[] query)
     {
         var parameters = query.Append(("password", settings.Password))
@@ -202,15 +233,15 @@ public sealed class BlueBubblesTextSender(HttpClient http, BlueBubblesSettings s
 
     /// <summary>The answers that mean nothing will work until something is fixed, so no
     /// point trying the other service.</summary>
-    private string? Refusal(HttpStatusCode status) => (int)status switch
+    private SendOutcome? Refusal(HttpStatusCode status) => (int)status switch
     {
-        401 or 403 =>
-            "BlueBubbles on your Mac did not accept the password. It is the server password in BlueBubbles Server's settings — copy it onto the Setup screen again.",
-        429 =>
-            "BlueBubbles has stopped answering this computer for a few minutes after too many wrong passwords. Check the password on the Setup screen, wait a little, and try again.",
-        404 =>
-            "That address reached something, but not BlueBubbles. Check it matches the address BlueBubbles Server shows, including the port — usually 1234.",
-        502 or 503 or 520 or 521 or 522 or 523 or 524 or 530 => Unreachable,
+        401 or 403 => SendOutcome.Stopped(
+            "BlueBubbles on your Mac did not accept the password. It is the server password in BlueBubbles Server's settings — copy it onto the Setup screen again."),
+        429 => SendOutcome.Stopped(
+            "BlueBubbles has stopped answering this computer for a few minutes after too many wrong passwords. Check the password on the Setup screen, wait a little, and try again."),
+        404 => SendOutcome.Stopped(
+            "That address reached something, but not BlueBubbles. Check it matches the address BlueBubbles Server shows, including the port — usually 1234."),
+        502 or 503 or 520 or 521 or 522 or 523 or 524 or 530 => SendOutcome.Stopped(Unreachable),
         _ => null,
     };
 

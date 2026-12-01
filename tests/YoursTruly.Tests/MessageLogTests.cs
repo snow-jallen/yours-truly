@@ -106,6 +106,143 @@ public sealed class MessageLogTests : IDisposable
         Assert.Equal("Dinner", earlier.Subject);
         Assert.Equal("Friday.", earlier.Body);
         Assert.Equal(new HashSet<Guid> { received.Id, oneOfTwo.Id }, earlier.AlreadyReceived);
+
+        // Who a retry is for: the people this send was for and did not reach — and
+        // nobody else on the list.
+        Assert.Equal(new HashSet<Guid> { failed.Id, skipped.Id }, earlier.Missed);
+        Assert.False(earlier.Interrupted);
+
+        // Counted by person as well as by copy, for the result line and the history.
+        var tally = await new MessageLogService(db).TallyAsync(batch.Id);
+        Assert.Equal(new SendTally(MessagesSent: 2, PeopleReached: 2, People: 4, Failed: 2, LeftOut: 1, MaybeSent: 0), tally);
+
+        var listed = Assert.Single(await new MessageLogService(db).RecentAsync());
+        Assert.Equal(4, listed.People);
+        Assert.Equal(2, listed.PeopleReached);
+        Assert.Equal(2, listed.PeopleMissed);
+        Assert.Equal("Try the 2 that didn’t go again", listed.RetryLabel);
+        Assert.True(listed.AnyTrouble);
+    }
+
+    [Fact]
+    public async Task A_send_that_stopped_part_way_says_how_far_it_got_and_offers_the_rest()
+    {
+        using var db = Open();
+        var people = new[]
+        {
+            await PersonAsync(db, "Ashgrove", Channel.Email),
+            await PersonAsync(db, "Bellweather", Channel.Email),
+            await PersonAsync(db, "Carrowmore", Channel.Email),
+        };
+
+        using var stop = new CancellationTokenSource();
+        var progress = new SynchronousProgress(p => { if (p.Done == 1) stop.Cancel(); });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Broadcast(db).SendAsync("Dinner", "Friday.", "Everyone (3)", people, progress, cancellation: stop.Token));
+
+        var listed = Assert.Single(await new MessageLogService(db).RecentAsync());
+        Assert.True(listed.Interrupted);
+        Assert.Equal("Stopped part way — 1 of 3 sent", listed.Outcome);
+        Assert.Equal("Send to the rest", listed.RetryLabel);
+
+        var earlier = await new MessageLogService(db).EarlierSendAsync(listed.Id);
+        Assert.True(earlier!.Interrupted);
+        Assert.Equal(new HashSet<Guid> { people[1].Id, people[2].Id }, earlier.Missed);
+    }
+
+    [Fact]
+    public async Task Once_the_rest_have_been_sent_to_the_stopped_send_offers_nobody_again()
+    {
+        using var db = Open();
+        var people = new[]
+        {
+            await PersonAsync(db, "Ashgrove", Channel.Email),
+            await PersonAsync(db, "Bellweather", Channel.Email),
+            await PersonAsync(db, "Carrowmore", Channel.Email),
+        };
+
+        using var stop = new CancellationTokenSource();
+        var progress = new SynchronousProgress(p => { if (p.Done == 1) stop.Cancel(); });
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Broadcast(db).SendAsync("Dinner", "Friday.", "Everyone (3)", people, progress, cancellation: stop.Token));
+        var log = new MessageLogService(db);
+        var stopped = Assert.Single(await log.RecentAsync()).Id;
+
+        // "Send to the rest": a second send, of the same message, to the two it missed.
+        var rest = await Broadcast(db).SendAsync("Dinner", "Friday.", "The rest (2)", [people[1], people[2]], follows: stopped);
+
+        var listed = await log.RecentAsync();
+        var first = listed.Single(b => b.Id == stopped);
+        Assert.Equal(0, first.PeopleMissed);
+        Assert.Equal("", first.RetryLabel);
+        Assert.Equal(0, listed.Single(b => b.Id == rest.Id).PeopleMissed);
+
+        var again = await log.EarlierSendAsync(stopped);
+        Assert.Empty(again!.Missed);
+        Assert.Equal(people.Select(p => p.Id).ToHashSet(), again.AlreadyReceived);
+
+        // And from the second send, the first one's people already have it too.
+        Assert.Equal(people.Select(p => p.Id).ToHashSet(), (await log.EarlierSendAsync(rest.Id))!.AlreadyReceived);
+    }
+
+    [Fact]
+    public async Task A_retry_of_a_retry_still_counts_the_whole_chain()
+    {
+        using var db = Open();
+        var people = new[]
+        {
+            await PersonAsync(db, "Ashgrove", Channel.Email),
+            await PersonAsync(db, "Bellweather", Channel.Text),
+            await PersonAsync(db, "Carrowmore", Channel.Text),
+        };
+
+        // Nothing goes the first time round. Then Bellweather is tried again on her own,
+        var first = await Broadcast(db, SendOutcome.Failed("The number is not in service.")).SendAsync(
+            "", "Friday.", "Everyone (3)", people);
+        var second = await Broadcast(db).SendAsync("", "Friday.", "Again (1)", [people[1]], follows: first.Id);
+        // and Carrowmore from the second send's record. Only Ashgrove is still missed.
+        await Broadcast(db).SendAsync("", "Friday.", "Again (1)", [people[2]], follows: second.Id);
+
+        var log = new MessageLogService(db);
+        var earlier = await log.EarlierSendAsync(first.Id);
+        Assert.Equal(new HashSet<Guid> { people[0].Id }, earlier!.Missed);
+        Assert.Equal(1, (await log.RecentAsync()).Single(b => b.Id == first.Id).PeopleMissed);
+    }
+
+    [Fact]
+    public async Task A_different_message_does_not_join_the_chain()
+    {
+        using var db = Open();
+        var person = await PersonAsync(db, "Ashgrove", Channel.Email);
+        var failed = await Broadcast(db, SendOutcome.Failed("Gmail needs an app password.")).SendAsync(
+            "Dinner", "Friday.", "Everyone (1)", [person]);
+
+        await Broadcast(db).SendAsync("Picnic", "Saturday.", "Everyone (1)", [person]);
+
+        var listed = (await new MessageLogService(db).RecentAsync()).Single(b => b.Id == failed.Id);
+        Assert.Equal(1, listed.PeopleMissed);
+    }
+
+    /// <summary>The screen draws one result per row from these flags. A failed row once
+    /// drew two, one on top of the other.</summary>
+    [Theory]
+    [InlineData(DeliveryStatus.Sent, "Sent")]
+    [InlineData(DeliveryStatus.Failed, "Failed")]
+    [InlineData(DeliveryStatus.Skipped, "Skipped")]
+    [InlineData(DeliveryStatus.Pending, "May have been sent")]
+    public void Every_delivery_shows_exactly_one_result(DeliveryStatus status, string label)
+    {
+        var delivery = new SentDelivery(Guid.NewGuid(), "Ashgrove, Test", Channel.Email, "a@example.com", status, null, null);
+        var shown = new[] { delivery.Delivered, delivery.Wrong, delivery.NotSent, delivery.Unsure };
+        Assert.Single(shown, on => on);
+        Assert.Equal(label, delivery.StatusLabel);
+    }
+
+    /// <summary>Progress&lt;T&gt; posts to a context; this reports on the spot, so a
+    /// test can stop a send at an exact point.</summary>
+    private sealed class SynchronousProgress(Action<BroadcastProgress> report) : IProgress<BroadcastProgress>
+    {
+        public void Report(BroadcastProgress value) => report(value);
     }
 
     [Fact]

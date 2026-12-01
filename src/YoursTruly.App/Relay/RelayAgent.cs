@@ -157,13 +157,18 @@ public sealed class LaunchAgentRelay : IRelayAgent
 
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException("macOS would not start launchctl.");
-        var error = process.StandardError.ReadToEnd();
+        // Both at once: reading one to the end while the other fills its pipe and blocks
+        // launchctl is a deadlock.
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
         process.WaitForExit();
+        Task.WaitAll(output, error);
 
         if (process.ExitCode != 0 && !mayFail)
         {
+            // launchctl quotes paths, and the paths are in the user's home folder.
             Log.Record("relay.launchctl", Log.Details(
-                ("verb", arguments[0]), ("exit", process.ExitCode), ("said", error.Trim())));
+                ("verb", arguments[0]), ("exit", process.ExitCode), ("said", Redact.Path(error.Result.Trim()))));
             throw new InvalidOperationException(
                 "macOS would not start the background part of Yours Truly. Turn it off and on again here; if it still will not start, restart the Mac and try once more.");
         }

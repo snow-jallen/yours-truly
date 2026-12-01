@@ -1,5 +1,3 @@
-using System.Text.RegularExpressions;
-
 namespace YoursTruly.Core.Import;
 
 /// <summary>Reads a printed directory that is not a table: blocks of people, several
@@ -22,7 +20,7 @@ namespace YoursTruly.Core.Import;
 ///
 /// Three text sizes carry the whole structure, and they are read off the document
 /// rather than written down: the heading, the names, and the details under them.</summary>
-public static partial class RecordBlockReader
+public static class RecordBlockReader
 {
     /// <summary>Two runs within this many points of each other are in the same band.
     /// Bands on a real printout are a hundred points apart; the slack is for a name
@@ -42,7 +40,8 @@ public static partial class RecordBlockReader
 
     /// <summary>The people this document holds, or null when it is not laid out this
     /// way at all.</summary>
-    public static IReadOnlyList<SheetRow>? Read(IReadOnlyList<IReadOnlyList<TextLine>> pages)
+    public static IReadOnlyList<SheetRow>? Read(
+        IReadOnlyList<IReadOnlyList<TextLine>> pages, CancellationToken cancellation = default)
     {
         var runs = Split(pages);
         if (runs.Count == 0) return null;
@@ -57,6 +56,7 @@ public static partial class RecordBlockReader
 
         foreach (var run in runs)
         {
+            cancellation.ThrowIfCancellationRequested();
             if (Same(run.Size, heading) && run.Text.Contains(',', StringComparison.Ordinal))
             {
                 people.AddRange(PeopleIn(block, surname, nameSize, detailSize));
@@ -83,7 +83,7 @@ public static partial class RecordBlockReader
                 var size = line.TextSize;
                 if (size <= 0) continue;
                 foreach (var run in line.Runs(size * BetweenBands))
-                    runs.Add(new Run(run.X, line.Baseline, size, run.Text, page + 1));
+                    runs.Add(new Run(run.X, line.Baseline, size, ContactPatterns.Clip(run.Text), page + 1));
             }
         return runs;
     }
@@ -131,44 +131,52 @@ public static partial class RecordBlockReader
     {
         if (surname is null) yield break;
 
-        var bands = block
-            .Where(r => Same(r.Size, nameSize) || Same(r.Size, detailSize))
-            .GroupBy(r => (int)Math.Round(r.X / BandWidth));
+        var bands = Bands([.. block.Where(r => Same(r.Size, nameSize) || Same(r.Size, detailSize))]);
 
         foreach (var band in bands)
         {
             string? given = null;
+            var page = 1;
             string mail = "", tel = "";
 
             foreach (var run in band.OrderBy(r => r.Page).ThenByDescending(r => r.Y))
             {
                 if (Same(run.Size, nameSize))
                 {
-                    if (given is not null) yield return Person(surname, given, mail, tel);
+                    if (given is not null) yield return Person(surname, given, mail, tel, page);
                     given = run.Text;
+                    page = run.Page;
                     mail = tel = "";
                     continue;
                 }
 
                 if (given is null) continue;
-                if (mail.Length == 0 && EmailAnywhere().Match(run.Text) is { Success: true } m)
-                    mail = m.Value;
-                if (tel.Length == 0 && PhoneAnywhere().Match(run.Text) is { Success: true } t)
-                    tel = t.Value.Trim();
+                if (mail.Length == 0 && ContactPatterns.FindEmail(run.Text) is { } m) mail = m;
+                if (tel.Length == 0 && ContactPatterns.FindPhone(run.Text) is { } t) tel = t;
             }
 
-            if (given is not null) yield return Person(surname, given, mail, tel);
+            if (given is not null) yield return Person(surname, given, mail, tel, page);
         }
     }
 
-    private static SheetRow Person(string surname, string given, string mail, string tel) =>
-        new([$"{surname}, {given}", mail, tel], 1);
+    /// <summary>The runs split into bands standing side by side: sorted by x, and a new
+    /// band wherever the next run starts more than <see cref="BandWidth"/> to the right
+    /// of the last. Rounding x to a fixed grid instead put two runs a point apart into
+    /// different bands whenever a grid line fell between them.</summary>
+    private static List<List<Run>> Bands(List<Run> runs)
+    {
+        var bands = new List<List<Run>>();
+        foreach (var run in runs.OrderBy(r => r.X))
+        {
+            if (bands.Count == 0 || run.X - bands[^1][^1].X > BandWidth) bands.Add([]);
+            bands[^1].Add(run);
+        }
+        return bands;
+    }
 
-    private static bool Same(double a, double b) => Math.Abs(a - b) < 0.6;
+    private static SheetRow Person(string surname, string given, string mail, string tel, int page) =>
+        new([$"{surname}, {given}", mail, tel], page);
 
-    [GeneratedRegex(@"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")]
-    private static partial Regex EmailAnywhere();
+    private static bool Same(double a, double b) => Math.Abs(a - b) < Measures.SameSize;
 
-    [GeneratedRegex(@"(?<![\d-])(\+?1[ .\-]?)?\(?\d{3}\)?[ .\-]\d{3}[ .\-]\d{4}(?![\d-])")]
-    private static partial Regex PhoneAnywhere();
 }

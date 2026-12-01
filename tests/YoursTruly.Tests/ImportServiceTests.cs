@@ -38,11 +38,11 @@ public sealed class ImportServiceTests : IDisposable
 
     private static async Task<ImportRun> ImportAsync(
         AppDbContext db, IReadOnlyList<NormalizedPerson> people, DateOnly on,
-        ImportMapping? mapping = null)
+        ImportMapping? mapping = null, bool confirmed = false)
     {
         var used = mapping ?? Everything;
         var existing = await DirectoryService.ExistingPeople(db).ToListAsync();
-        var plan = ImportPlanner.Plan(people, existing, used);
+        var plan = ImportPlanner.Plan(people, existing, used) with { DeactivationConfirmed = confirmed };
         return await new ImportService(db).ApplyAsync(Sheet(), plan, used, on);
     }
 
@@ -150,7 +150,7 @@ public sealed class ImportServiceTests : IDisposable
         await ImportAsync(db, [Person("Peacock", "Alvin")], Today);
         var id = (await db.People.FirstAsync()).Id;
 
-        await ImportAsync(db, [], Later);
+        await ImportAsync(db, [], Later, confirmed: true);
         await ImportAsync(db, [Person("Peacock", "Alvin")], Later.AddDays(30));
 
         var alvin = await db.People.FirstAsync();
@@ -179,6 +179,89 @@ public sealed class ImportServiceTests : IDisposable
         // The phone was not touched, so it was not re-stamped as seen either.
         var phone = Assert.Single(person.ContactPoints, c => c.Kind == ContactKind.Phone);
         Assert.Equal(Today, phone.LastSeenInImportOn);
+    }
+
+    // ---- where a message goes after the file changes --------------------------------
+
+    private static async Task<Recipient> RecipientAsync(AppDbContext db) =>
+        Assert.Single(await new DirectoryService(db).RecipientsAsync());
+
+    [Fact]
+    public async Task A_new_address_in_the_file_is_the_one_used()
+    {
+        using var db = Open();
+        await ImportAsync(db, [Person("Quilley", "Barnaby", "old@example.com", "555-0127")], Today);
+        await ImportAsync(db, [Person("Quilley", "Barnaby", "new@example.com", "555-0199")], Later);
+
+        var barnaby = await RecipientAsync(db);
+        Assert.Equal("new@example.com", barnaby.Email);
+        Assert.Equal("+14355550199", barnaby.Phone);
+    }
+
+    [Fact]
+    public async Task A_blank_cell_in_a_column_the_file_carries_stops_the_old_address_being_used()
+    {
+        using var db = Open();
+        await ImportAsync(db, [Person("Quilley", "Barnaby", "old@example.com", "555-0127")], Today);
+        await ImportAsync(db, [Person("Quilley", "Barnaby")], Later);
+
+        var barnaby = await RecipientAsync(db);
+        Assert.Null(barnaby.Email);
+        Assert.Null(barnaby.Phone);
+
+        // Nothing is deleted: the old values are still on record, just not used.
+        Assert.Equal(2, await db.ContactPoints.CountAsync());
+    }
+
+    [Fact]
+    public async Task A_cell_nobody_could_read_leaves_the_address_on_record_in_use()
+    {
+        using var db = Open();
+        await ImportAsync(db, [Person("Quilley", "Barnaby", "old@example.com", "555-0127")], Today);
+
+        var unreadable = Person("Quilley", "Barnaby", phone: "call the house") with
+        {
+            PhoneE164 = null,
+            Unreadable = new HashSet<ImportField> { ImportField.Email, ImportField.Phone },
+        };
+        await ImportAsync(db, [unreadable], Later);
+
+        var barnaby = await RecipientAsync(db);
+        Assert.Equal("old@example.com", barnaby.Email);
+        Assert.Equal("+14355550127", barnaby.Phone);
+        Assert.Equal("555-0127", (await db.People.SingleAsync()).ImportedPhone);
+    }
+
+    [Fact]
+    public async Task An_address_typed_in_by_hand_still_wins_over_a_new_one_in_the_file()
+    {
+        using var db = Open();
+        await ImportAsync(db, [Person("Quilley", "Barnaby", "old@example.com")], Today);
+        var id = (await db.People.SingleAsync()).Id;
+        await new DirectoryService(db).UpdateDetailsAsync(id, "mine@example.com", null, null, Today);
+
+        await ImportAsync(db, [Person("Quilley", "Barnaby", "new@example.com")], Later);
+        Assert.Equal("mine@example.com", (await RecipientAsync(db)).Email);
+
+        await ImportAsync(db, [Person("Quilley", "Barnaby")], Later.AddDays(1));
+        Assert.Equal("mine@example.com", (await RecipientAsync(db)).Email);
+    }
+
+    [Fact]
+    public async Task A_file_carrying_a_hand_typed_address_marks_it_seen_and_does_not_rewrite_it()
+    {
+        using var db = Open();
+        await ImportAsync(db, [Person("Quilley", "Barnaby", "old@example.com")], Today);
+        var id = (await db.People.SingleAsync()).Id;
+        await new DirectoryService(db).UpdateDetailsAsync(id, "B.Quilley@Example.com", null, null, Today);
+
+        await ImportAsync(db, [Person("Quilley", "Barnaby", "b.quilley@example.com")], Later);
+
+        var typed = await db.ContactPoints.SingleAsync(c => c.Source == ContactSource.Local);
+        Assert.Equal("B.Quilley@Example.com", typed.Value);
+        Assert.Equal(Later, typed.LastSeenInImportOn);
+        Assert.Empty(await new DirectoryService(db).CorrectionsAsync());
+        Assert.Equal("B.Quilley@Example.com", (await RecipientAsync(db)).Email);
     }
 
     [Fact]
@@ -213,6 +296,51 @@ public sealed class ImportServiceTests : IDisposable
 
         var committee = (await new GroupService(db).ListAsync()).Single();
         Assert.Equal(2, committee.Members);
+    }
+
+    [Fact]
+    public async Task Mapping_a_column_of_teams_later_fills_the_teams_with_people_already_there()
+    {
+        using var db = Open();
+        // The first time, the Team column was set to "Don't import".
+        await ImportAsync(db, [Person("Ashgrove", "Adelaide"), Person("Quilley", "Barnaby")], Today);
+
+        // The second time it is set to Groups. Nobody's details changed.
+        await ImportAsync(db, [
+            Person("Ashgrove", "Adelaide", groups: "U12 Blue"),
+            Person("Quilley", "Barnaby", groups: "U12 Blue"),
+        ], Later);
+
+        var blue = Assert.Single(await new GroupService(db).ListAsync());
+        Assert.Equal(2, blue.Members);
+        Assert.All(await db.People.ToListAsync(), p => Assert.Equal(Later, p.LastSeenOn));
+    }
+
+    [Fact]
+    public async Task Somebody_who_moved_team_joins_the_new_one_and_stays_in_the_old()
+    {
+        using var db = Open();
+        await ImportAsync(db, [Person("Ashgrove", "Adelaide", groups: "U12 Blue")], Today);
+        await ImportAsync(db, [Person("Ashgrove", "Adelaide", groups: "U14 Red")], Later);
+
+        var groups = await new GroupService(db).ListAsync();
+        Assert.Equal(["U12 Blue", "U14 Red"], groups.Select(g => g.Name));
+        Assert.All(groups, g => Assert.Equal(1, g.Members));
+    }
+
+    [Fact]
+    public async Task A_file_that_would_empty_the_list_is_refused_until_confirmed()
+    {
+        using var db = Open();
+        await ImportAsync(db, [Person("Ashby", "Miriam"), Person("Peacock", "Alvin")], Today);
+
+        var refused = await Assert.ThrowsAsync<ImportException>(() => ImportAsync(db, [], Later));
+        Assert.Contains("2 of the 2", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(2, await db.People.CountAsync(p => p.IsActive));
+        Assert.Equal(1, await db.ImportRuns.CountAsync());
+
+        await ImportAsync(db, [], Later, confirmed: true);
+        Assert.Equal(0, await db.People.CountAsync(p => p.IsActive));
     }
 
     public void Dispose()

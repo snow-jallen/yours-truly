@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using YoursTruly.Core.Diagnostics;
 using YoursTruly.Core.Domain;
 using YoursTruly.Messaging.Settings;
 using MailKit;
@@ -21,7 +22,7 @@ public sealed class EmailSender(ISmtpTransport transport, EmailSettings settings
         string address, OutgoingMessage message, CancellationToken cancellation = default)
     {
         if (!IsConfigured)
-            return SendOutcome.Failed(
+            return SendOutcome.Stopped(
                 "Yours Truly has no e-mail account to send from yet. Add your Gmail address and app password on the Setup screen.");
 
         if (!LooksLikeAnEmailAddress(address))
@@ -41,7 +42,9 @@ public sealed class EmailSender(ISmtpTransport transport, EmailSettings settings
         }
         catch (Exception failure)
         {
-            return SendOutcome.Failed(Explain(failure, address));
+            // The mail server's own words go to the log, masked; the screen gets a sentence.
+            Log.Failure("email.send", failure);
+            return Explain(failure, address);
         }
     }
 
@@ -70,63 +73,81 @@ public sealed class EmailSender(ISmtpTransport transport, EmailSettings settings
     /// here may reach the screen as a status code: "535 5.7.8" tells the people this app
     /// is for exactly nothing, and the answer they need — an app password — is one they
     /// can act on.</summary>
-    private string Explain(Exception failure, string address) => failure switch
+    private SendOutcome Explain(Exception failure, string address) => failure switch
     {
-        AuthenticationException or ServiceNotAuthenticatedException => PasswordAdvice,
+        AuthenticationException or ServiceNotAuthenticatedException => SendOutcome.Stopped(PasswordAdvice),
 
         SmtpCommandException smtp => ExplainSmtp(smtp, address),
 
-        SslHandshakeException handshake =>
-            $"Yours Truly could not make a secure connection to {settings.Host}. "
+        SslHandshakeException handshake => SendOutcome.Stopped(
+            $"Yours Truly could not make a secure connection to {settings.Host}"
+            + (CertificateRefused(handshake) ? ", because the security certificate it was shown was rejected. " : ". ")
             + "It already tried the alternative port. This is usually a network that inspects or blocks mail — a guest or church Wi-Fi, a VPN, or antivirus that scans secure connections. "
-            + $"Try another network, or turn off mail scanning in your antivirus. The connection said: {Innermost(handshake)}",
+            + "Try another network, or turn off mail scanning in your antivirus."),
 
         SocketException or IOException or SmtpProtocolException or TimeoutException or OperationCanceledException =>
-            $"Yours Truly could not reach {settings.Host}. Check that this computer is connected to the internet, then try again.",
+            SendOutcome.Stopped(
+                $"Yours Truly could not reach {settings.Host}. Check that this computer is connected to the internet, then try again."),
 
-        _ =>
-            $"Yours Truly could not send to {address}, and does not recognise the reason. The mail server said: {failure.Message}",
+        _ => SendOutcome.Failed(
+            $"Yours Truly could not send to {address}, and does not recognise the reason. Check the address on this person's page and your e-mail details on the Setup screen, then try again. If it keeps happening, the activity log has the details for whoever is helping you."),
     };
 
-    private string ExplainSmtp(SmtpCommandException failure, string address)
+    private SendOutcome ExplainSmtp(SmtpCommandException failure, string address)
     {
         var status = (int)failure.StatusCode;
 
         // 530, 534 and 535 are all "sign in again" in one wording or another, and on
         // Gmail they nearly always mean the account password was used instead of an app one.
         if (status is 530 or 534 or 535)
-            return PasswordAdvice;
+            return SendOutcome.Stopped(PasswordAdvice);
 
         if (status is 421 or 450 or 452 || IsTooMuchMail(failure.Message))
-            return TooMuchMailAdvice;
+            return SendOutcome.Stopped(TooMuchMailAdvice);
 
         return failure.ErrorCode switch
         {
-            SmtpErrorCode.RecipientNotAccepted =>
-                $"{settings.Host} would not deliver to {address}. The address is probably wrong or no longer exists — check its spelling on this person's page, or send to them another way.",
+            SmtpErrorCode.RecipientNotAccepted => SendOutcome.Failed(
+                $"{settings.Host} would not deliver to {address}. The address is probably wrong or no longer exists — check its spelling on this person's page, or send to them another way."),
 
-            SmtpErrorCode.SenderNotAccepted =>
-                $"{settings.Host} would not accept {settings.Address} as the sender. Make sure the address on the Setup screen is the one you actually sign in with.",
+            SmtpErrorCode.SenderNotAccepted => SendOutcome.Stopped(
+                $"{settings.Host} would not accept {settings.Address} as the sender. Make sure the address on the Setup screen is the one you actually sign in with."),
 
-            _ =>
-                $"{settings.Host} refused the message to {address}. It said: {failure.Message}",
+            _ => SendOutcome.Failed(
+                $"{settings.Host} refused the message to {address}. Try again later; if it keeps happening, check the address on this person's page or send to them another way."),
         };
     }
 
-    /// <summary>The bottom of the chain, which is the part that says what actually went
-    /// wrong; the outer layers only say that something did.</summary>
-    private static string Innermost(Exception error)
+    /// <summary>Whether the bottom of the chain — the part that says what actually went
+    /// wrong — was a certificate being refused. Only the fact is passed on, never its
+    /// words.</summary>
+    private static bool CertificateRefused(Exception error)
     {
         var current = error;
         while (current.InnerException is { } inner) current = inner;
-        return current.Message.Split('\n')[0].Trim();
+        return current.Message.Contains("certificate", StringComparison.OrdinalIgnoreCase);
     }
 
     private bool IsGmail => settings.Host.Contains("gmail", StringComparison.OrdinalIgnoreCase);
 
-    private string PasswordAdvice => IsGmail
+    /// <summary>The address is not a Google one, so no password will ever work: Gmail
+    /// only lets a Google account sign in. Said plainly, before the advice about app
+    /// passwords sends somebody off making one that cannot help.</summary>
+    private string? NotAGoogleAddress =>
+        IsGmail && settings.Address.Split('@') is [_, var domain]
+        && OtherProviders.Any(p => domain.Trim().ToLowerInvariant() is var d && (d == p || d.StartsWith(p + ".", StringComparison.Ordinal)))
+            ? $"Yours Truly can only send through Gmail at the moment, so {Article(domain.Trim())} {domain.Trim().ToLowerInvariant()} address won’t work here. Use a Gmail or Google Workspace address instead."
+            : null;
+
+    private static string Article(string word) =>
+        word.Length > 0 && "aeiouAEIOU".Contains(word[0]) ? "an" : "a";
+
+    private static readonly string[] OtherProviders =
+        ["outlook", "hotmail", "live", "msn", "yahoo", "icloud", "me.com", "mac.com", "aol"];
+
+    private string PasswordAdvice => NotAGoogleAddress ?? (IsGmail
         ? $"Google would not accept that password for {settings.Address}. Gmail needs a 16-character app password, not the password you sign in with. In your Google Account open Security, turn on 2-Step Verification if it is off, then choose App passwords, make one for Yours Truly, and paste it into Setup."
-        : $"{settings.Host} would not accept the address and password for {settings.Address}. Check both on the Setup screen — many mail providers need a separate app password rather than your sign-in one.";
+        : $"{settings.Host} would not accept the address and password for {settings.Address}. Check both on the Setup screen — many mail providers need a separate app password rather than your sign-in one.");
 
     private string TooMuchMailAdvice => IsGmail
         ? "Gmail has stopped accepting messages from this account for today. A Gmail account can send to about 500 people a day. Everything sent so far has gone out; send the rest tomorrow."

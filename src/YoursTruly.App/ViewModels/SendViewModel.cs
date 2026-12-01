@@ -5,14 +5,9 @@ using YoursTruly.Core.Diagnostics;
 using YoursTruly.Core.Domain;
 using YoursTruly.Data;
 using YoursTruly.Messaging;
-using YoursTruly.Messaging.Email;
-using YoursTruly.Messaging.Settings;
-using YoursTruly.Messaging.Android;
-using YoursTruly.Messaging.BlueBubbles;
-using YoursTruly.Messaging.Mac;
+using YoursTruly.App.Sending;
 using YoursTruly.Messaging.Relay;
-using YoursTruly.Messaging.Twilio;
-using Entities = YoursTruly.Data.Entities;
+using YoursTruly.Messaging.Settings;
 
 namespace YoursTruly.App.ViewModels;
 
@@ -33,8 +28,7 @@ public sealed partial class SendRow : ObservableObject
     public Guid Id => Person.Id;
     public string Name => Person.SortName;
     public string Age => Person.Age?.ToString() ?? "—";
-    public string Birthday => Person.BirthMonth is int m && Person.BirthDay is int d
-        ? $"{d} {Months[m - 1]}" : "—";
+    public string Birthday => Core.Domain.Birthday.Short(Person.BirthMonth, Person.BirthDay);
 
     /// <summary>Editable here as well as on the People screen: deciding how to reach
     /// somebody usually occurs to you while looking at who is about to be sent to.</summary>
@@ -84,31 +78,61 @@ public sealed partial class SendRow : ObservableObject
     public string Note => Person.Notes ?? "";
     public bool HasNote => Person.HasNote;
 
-    private string Problem => AsChosen.Reachability.Reason switch
-    {
-        UnreachableReason.NoChannelChosen => "no channel chosen",
-        UnreachableReason.MissingAddress => Channels.Has(Channel.Email) && !Channels.Has(Channel.Text)
-            ? "no email address" : "no phone number",
-        UnreachableReason.ChannelNotSupported => "channel not supported yet",
-        UnreachableReason.NotInDirectory => "no longer in the directory",
-        _ => "cannot be reached",
-    };
+    // What a screen reader says for each chip: which channel, for whom.
+    public string EmailLabel => $"Email {Person.FullName}";
+    public string TextLabel => $"Text {Person.FullName}";
+    public string CallLabel => $"Phone call {Person.FullName}";
+
+    private string Problem => Unreachable.Short(AsChosen);
 
     [ObservableProperty] private bool _isSelected = true;
 
     partial void OnIsSelectedChanged(bool value) => _pick(Id, value);
-
-    private static readonly string[] Months =
-        ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 }
 
-public sealed partial class SendViewModel(AppServices services, ISettingsStore store, bool? isMac = null)
-    : ObservableObject
+/// <summary>The Send screen. Who it goes to is chosen on the left; what to say, what
+/// pressing Send would do, and the button itself are on the right.
+///
+/// The send itself is not kept here. It belongs to <see cref="SendSession"/>, which
+/// lives as long as the window: this screen is rebuilt whenever another list is opened,
+/// and a send that belonged to it would be orphaned with nothing to stop a second one.</summary>
+public sealed partial class SendViewModel : ObservableObject
 {
-    private readonly bool _isMac = isMac ?? OperatingSystem.IsMacOS();
+    private readonly AppServices services;
+    private readonly ISettingsStore store;
+    private readonly bool _isMac;
+    private readonly DraftStore _drafts;
+    private readonly Func<Task>? _showSent;
 
-    private const decimal TextCost = 0.0079m;
-    private const decimal CallCost = 0.014m;
+    public SendViewModel(
+        AppServices services, ISettingsStore store, bool? isMac = null,
+        SendSession? session = null, DraftStore? drafts = null, Func<Task>? showSent = null)
+    {
+        this.services = services;
+        this.store = store;
+        _isMac = isMac ?? OperatingSystem.IsMacOS();
+        Session = session ?? new SendSession(services, store);
+        _drafts = drafts ?? DraftStore.Beside(services.SettingsPath);
+        _showSent = showSent;
+        Session.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(SendSession.IsSending)) OnSessionChanged();
+        };
+    }
+
+    /// <summary>The send that is running or last ran, whichever screen started it.</summary>
+    public SendSession Session { get; }
+
+    /// <summary>True while a send is running — this screen's or one started before it
+    /// was rebuilt.</summary>
+    public bool Sending => Session.IsSending;
+
+    private void OnSessionChanged()
+    {
+        OnPropertyChanged(nameof(Sending));
+        if (!Session.IsSending) Confirming = false;
+        RefreshCanSend();
+    }
 
     private IReadOnlyList<Recipient> _all = [];
     private readonly HashSet<Guid> _deselected = [];
@@ -117,7 +141,6 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
     public const string AnyChannel = "Any channel";
     public const string NoChannelChosen = "No channel chosen";
     public const string AnyMonth = "Any birthday";
-    public const string EachPersonsChoice = "However each person prefers";
 
     [ObservableProperty] private string _search = "";
     [ObservableProperty] private string _channel = AnyChannel;
@@ -141,14 +164,31 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
 
     private IReadOnlyList<GroupPick> TickedGroups => [.. GroupPicks.Where(g => g.IsTicked)];
 
-    // --- sending an earlier message to more people ----------------------------------
+    // --- sending an earlier message again -----------------------------------------
 
-    /// <summary>Who an earlier send already reached, when this screen was opened from
-    /// it. They are unticked, not hidden, and this line says why.</summary>
+    /// <summary>Why some people are unticked, when this screen was opened from Sent
+    /// messages. They are unticked, not hidden, and this line says why.</summary>
     [ObservableProperty] private string _followUpLine = "";
+
+    /// <summary>The line under it: what to do if the ticks are not what was wanted.</summary>
+    [ObservableProperty] private string _followUpDetail = "";
+
+    /// <summary>People whose copy was with the provider when an earlier send stopped.
+    /// Never ticked again by default — and said, so nobody is left out silently.</summary>
+    [ObservableProperty] private string _followUpMaybe = "";
+
+    public bool HasFollowUpMaybe => FollowUpMaybe.Length > 0;
+
+    partial void OnFollowUpMaybeChanged(string value) => OnPropertyChanged(nameof(HasFollowUpMaybe));
 
     private IReadOnlySet<Guid> _leftOut = new HashSet<Guid>();
     private int _leftOutShown;
+
+    /// <summary>The earlier send this screen was opened from, and the message it sent.
+    /// A send of that same message is recorded as following it, so who has it is
+    /// counted across both — otherwise the earlier one goes on offering "Send to the
+    /// rest" after the rest have it. A changed message is a new one, and follows nothing.</summary>
+    private EarlierSend? _follows;
 
     public bool IsFollowUp => FollowUpLine.Length > 0;
     public bool CanTickLeftOut => _leftOutShown > 0;
@@ -166,7 +206,7 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
 
     /// <summary>Overrides everyone's preference for this one send — for something
     /// urgent enough to text the people who would normally be e-mailed.</summary>
-    [ObservableProperty] private string _sendVia = EachPersonsChoice;
+    [ObservableProperty] private SendVia _sendVia = SendVia.EachPersonsChoice;
 
     [ObservableProperty] private string _subject = "";
     [ObservableProperty] private string _body = "";
@@ -227,30 +267,49 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
     [ObservableProperty] private bool _anyUnreachable;
     [ObservableProperty] private string _sendLabel = "Send";
 
-    /// <summary>How many of the ticked people a message would actually reach. Kept
-    /// beside the label rather than inside it, because the button needs to know too.</summary>
+    /// <summary>How many of the ticked people a message would actually reach.</summary>
     [ObservableProperty] private int _willReceive;
 
-    /// <summary>Pressing Send with an empty message used to do nothing at all — the
-    /// send returned on its first line and left the button looking as though it had
-    /// been ignored. It is disabled now, and says which of the two things is missing.</summary>
-    public bool CanSend => !Sending && Body.Trim().Length > 0 && WillReceive > 0;
+    /// <summary>What pressing Send would do, worked out in Core. Replaced on every change
+    /// of who is ticked, how it goes or what it says.</summary>
+    private SendPlan? _plan;
 
-    public string WhyNotSending =>
-        CanSend || Sending ? ""
-        : Body.Trim().Length == 0 ? "Write the message first."
-        : "Nobody ticked can be reached, so there is nothing to send.";
+    /// <summary>Everything that stops the send, each on its own line, beside the
+    /// button. Empty when it can go.</summary>
+    [ObservableProperty] private string _whyNotSending = "";
+
+    /// <summary>What does not stop the send but should be read first: no subject on
+    /// the e-mails, more texts than the Mac will send today.</summary>
+    [ObservableProperty] private string _warningLine = "";
+
+    public bool HasWhyNot => WhyNotSending.Length > 0;
+    public bool HasWarning => WarningLine.Length > 0;
+
+    partial void OnWhyNotSendingChanged(string value) => OnPropertyChanged(nameof(HasWhyNot));
+    partial void OnWarningLineChanged(string value) => OnPropertyChanged(nameof(HasWarning));
+
+    /// <summary>Pressing Send with nothing to send used to do nothing at all. It is
+    /// disabled now, and <see cref="WhyNotSending"/> says what is missing.</summary>
+    public bool CanSend => !Sending && !Confirming && (_plan?.CanSend ?? false);
 
     partial void OnWillReceiveChanged(int value) => RefreshCanSend();
-    partial void OnSendingChanged(bool value) => RefreshCanSend();
 
     private void RefreshCanSend()
     {
+        WhyNotSending = Sending || _plan is null ? "" : string.Join("\n", _plan.Problems);
         OnPropertyChanged(nameof(CanSend));
-        OnPropertyChanged(nameof(WhyNotSending));
+        OnPropertyChanged(nameof(CanCopy));
+        SendCommand.NotifyCanExecuteChanged();
     }
+
+    /// <summary>A line of this screen's own — the refusal when the route cannot work
+    /// here. How a send went is <see cref="SendSession.ResultLine"/>, which outlives
+    /// this screen.</summary>
     [ObservableProperty] private string _status = "";
-    [ObservableProperty] private bool _sending;
+
+    public bool HasStatus => Status.Length > 0;
+    partial void OnStatusChanged(string value) => OnPropertyChanged(nameof(HasStatus));
+
     [ObservableProperty] private bool _loaded;
     [ObservableProperty] private string _blockedReason = "";
 
@@ -258,32 +317,92 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
 
     partial void OnBlockedReasonChanged(string value) => OnPropertyChanged(nameof(IsBlocked));
 
-    /// <summary>Refuses the send outright rather than letting every message fail one at
-    /// a time — the saved route is an iPhone, and this is not a Mac.</summary>
+    // --- asking before a big send ---------------------------------------------------
+
+    /// <summary>Showing "Send this to 427 people?" in place of the button.</summary>
+    [ObservableProperty] private bool _confirming;
+    [ObservableProperty] private string _confirmTitle = "";
+    [ObservableProperty] private string _confirmDetail = "";
+
+    partial void OnConfirmingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowSendButton));
+        RefreshCanSend();
+    }
+
+    public bool ShowSendButton => !Confirming && !IsBlocked;
+
+    // --- the settings this screen reads, read once per visit -------------------------
+
     /// <summary>True when texts on the chosen route have to be spaced out. Read once
-    /// here rather than in Summarise, which runs on every tick of the filters and has
-    /// no business touching the settings file that often.</summary>
+    /// per visit rather than in Summarise, which runs on every tick of the filters.</summary>
     private bool _paced = true;
+
+    private bool _textsCharged;
+    private bool _signed;
+    private IReadOnlyDictionary<Core.Domain.Channel, IMessageSender> _senders =
+        new Dictionary<Core.Domain.Channel, IMessageSender>();
+
+    /// <summary>What the Mac texting for this computer last said it would still send
+    /// today, and anything worth saying about it.</summary>
+    private int? _textsLeftToday;
+    private string _relayWarning = "";
+    private DateTimeOffset _relayAsked = DateTimeOffset.MinValue;
 
     private void CheckRoute()
     {
         var settings = store.Load();
         _paced = settings.TextVia.NeedsPacing();
+        _textsCharged = settings.TextVia is TextTransport.Twilio;
+        _signed = Signature.Clean(settings.Signature) is not null;
         _quota = GmailQuota.For(settings.EmailAs.Host, settings.EmailAs.Address);
+        _senders = Session.SendersFor(settings);
+        if (settings.TextVia is not TextTransport.MacRelay) { _textsLeftToday = null; _relayWarning = ""; }
 
         BlockedReason = settings.TextVia == TextTransport.MacMessages && !_isMac
-            ? "Texts cannot go out from this computer: Yours Truly is set to send from your iPhone, which needs to run on a Mac. Open Setup and choose \u201cthrough Yours Truly on a Mac\u201d, which reaches a Mac over the network, or Twilio, or your Android phone."
+            ? "Texts cannot go out from this computer: Yours Truly is set to send from your iPhone, which needs to run on a Mac. Open Setup and choose “through Yours Truly on a Mac”, which reaches a Mac over the network, or Twilio, or your Android phone."
             : "";
+        OnPropertyChanged(nameof(ShowSendButton));
+    }
+
+    /// <summary>Asks the Mac how many more texts it will send today. Once per visit and
+    /// at most once a minute, never per keystroke: it is a trip across the network.</summary>
+    private async Task AskTheMacAsync()
+    {
+        if (!_senders.TryGetValue(Core.Domain.Channel.Text, out var text) || text is not RelayTextSender relay
+            || !relay.IsConfigured) return;
+        if (DateTimeOffset.UtcNow - _relayAsked < TimeSpan.FromMinutes(1)) return;
+        _relayAsked = DateTimeOffset.UtcNow;
+
+        try
+        {
+            var status = await relay.PingAsync();
+            _textsLeftToday = status is { Ok: true, Paused: false } ? status.DayLeft : null;
+            _relayWarning = status is { Ok: true, Paused: false } ? "" : status.Message;
+            Log.Record("send.relay-asked", Log.Details(("ok", status.Ok), ("paused", status.Paused), ("dayLeft", status.DayLeft)));
+        }
+        catch (Exception e)
+        {
+            Log.Failure("send.relay-asked", e);
+            _textsLeftToday = null;
+            _relayWarning = "";
+        }
+        Summarise();
     }
 
     public ObservableCollection<SendRow> Rows { get; } = [];
     public IReadOnlyList<string> ChannelOptions { get; } =
         [AnyChannel, "Email", "Text", "Phone call", NoChannelChosen];
-    public IReadOnlyList<string> SendViaOptions { get; } =
-        [EachPersonsChoice, "Everyone by email", "Everyone by text", "Everyone by phone call"];
+    public IReadOnlyList<SendVia> SendViaOptions => SendVia.All;
 
-    public IReadOnlyList<string> MonthOptions { get; } =
-        [AnyMonth, "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    public IReadOnlyList<string> MonthOptions { get; } = [AnyMonth, .. Core.Domain.Birthday.MonthNames];
+
+    public IReadOnlyList<ChannelRuleChoice> ChannelRuleOptions => ChannelRuleChoice.All;
+
+    /// <summary>Set while the boxes are being filled from a saved draft or an earlier
+    /// send, so filling them does not count as typing.</summary>
+    private bool _filling;
+    private bool _draftRestored;
 
     public async Task LoadAsync()
     {
@@ -294,8 +413,44 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
         Loaded = true;
         OnSpeakAloudChanged(SpeakAloud);
         CheckRoute();
+        RestoreDraft();
         Refresh();
         RefreshMessage();
+        await AskTheMacAsync();
+    }
+
+    // --- the draft --------------------------------------------------------------------
+
+    /// <summary>The message being written comes back when the screen does — after the
+    /// window was closed, another list was opened, or an update restarted the app.</summary>
+    private void RestoreDraft()
+    {
+        if (_draftRestored || services.DatabasePath is not { } list) return;
+        _draftRestored = true;
+        if (Subject.Length > 0 || Body.Length > 0) return;
+        if (_drafts.Load(list) is not { } draft) return;
+
+        _filling = true;
+        try
+        {
+            Subject = draft.Subject;
+            Body = draft.Body;
+            SendVia = SendVia.For(draft.Via);
+        }
+        finally { _filling = false; }
+        Log.Record("draft.restored", Log.Details(("length", draft.Body.Length)));
+    }
+
+    private void SaveDraft()
+    {
+        if (_filling || !Loaded || services.DatabasePath is not { } list) return;
+        _drafts.Save(list, new Draft(Subject, Body, SendVia.Channel));
+    }
+
+    partial void OnSubjectChanged(string value)
+    {
+        SaveDraft();
+        Summarise();
     }
 
     partial void OnBodyChanged(string value)
@@ -308,12 +463,17 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
             VoiceStatus = "The message changed, so the recording was cleared. Record it again before sending.";
         }
 
+        SaveDraft();
         RefreshMessage();
     }
 
+    /// <summary>How long Twilio keeps the line open for a recording, and so how long
+    /// this waits for one: 60 tries, three seconds apart.</summary>
+    private const int RecordingTries = 60;
+
     /// <summary>Rings the user, reads them the message so they are not improvising, and
     /// records them reading it. Waits for the recording rather than making them press
-    /// another button at exactly the right moment.</summary>
+    /// another button at exactly the right moment — and says up front how long it waits.</summary>
     [RelayCommand]
     private async Task RecordVoiceAsync()
     {
@@ -321,7 +481,7 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
         try
         {
             var settings = store.Load();
-            var sender = new VoiceSender(new TwilioGateway(settings.Twilio), settings.Twilio);
+            var sender = MessageSenders.Voice(settings);
             var session = await sender.StartRecordingAsync();
 
             Log.Record("voice.record", Log.Details(("started", session is { CallSid.Length: > 0 })));
@@ -332,9 +492,10 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
                 return;
             }
 
-            VoiceStatus = session.Message + " Yours Truly will pick it up once you hang up.";
+            VoiceStatus = session.Message
+                + " You have 3 minutes to answer, read it after the beep and hang up — Yours Truly picks the recording up once you do.";
 
-            for (var attempt = 0; attempt < 60; attempt++)
+            for (var attempt = 0; attempt < RecordingTries; attempt++)
             {
                 await Task.Delay(TimeSpan.FromSeconds(3));
                 var url = await sender.CollectRecordingAsync(session.CallSid);
@@ -346,7 +507,13 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
                 return;
             }
 
-            VoiceStatus = "Yours Truly did not get a recording. Try again, and read the message after the beep before hanging up.";
+            VoiceStatus = "Three minutes went by without a recording, so Yours Truly stopped waiting. "
+                + "Press “Record it now” to try again, and hang up once you have read the message.";
+        }
+        catch (Exception e)
+        {
+            Log.Failure("voice.record", e);
+            VoiceStatus = "Yours Truly could not record that. Check your Twilio details on the Setup screen, then try again.";
         }
         finally { VoiceBusy = false; }
     }
@@ -361,11 +528,11 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
             var settings = store.Load();
             if (settings.Twilio.TestNumber.Trim().Length == 0)
             {
-                VoiceStatus = "Add your own mobile number on the Setup screen so Yours Truly knows where to call.";
+                VoiceStatus = "Type your own mobile number into ‘Your mobile’ at the top of the Setup screen, so there is somewhere to send it.";
                 return;
             }
 
-            var sender = new VoiceSender(new TwilioGateway(settings.Twilio), settings.Twilio);
+            var sender = MessageSenders.Voice(settings);
             var outcome = await sender.PreviewAsync(
                 settings.Twilio.TestNumber.Trim(),
                 new OutgoingMessage(Subject, Signed, HasRecording ? RecordingUrl : null, SpeakAloud));
@@ -379,18 +546,94 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
                 ? $"Calling {PhoneFormat.ForDisplay(settings.Twilio.TestNumber)} now — answer it to hear what they will hear."
                 : outcome.Error ?? "Yours Truly could not place the call.";
         }
+        catch (Exception e)
+        {
+            Log.Failure("voice.preview", e);
+            VoiceStatus = "Yours Truly could not place the call. Check your Twilio details on the Setup screen, then try again.";
+        }
         finally { VoiceBusy = false; }
     }
 
-    partial void OnSendViaChanged(string value) => Summarise();
+    // --- sending a copy to yourself first ---------------------------------------------
 
-    private Core.Domain.Channel? Override => SendVia switch
+    [ObservableProperty] private string _copyLine = "";
+    [ObservableProperty] private bool _copyBusy;
+
+    public bool HasCopyLine => CopyLine.Length > 0;
+    partial void OnCopyLineChanged(string value) => OnPropertyChanged(nameof(HasCopyLine));
+    partial void OnCopyBusyChanged(bool value) => OnPropertyChanged(nameof(CanCopy));
+
+    public bool CanCopy => !CopyBusy && !Sending && Body.Trim().Length > 0;
+
+    /// <summary>This exact message, signed, to the user's own e-mail address and own
+    /// mobile, by each way this send will go — to read it as everybody else will before
+    /// four hundred people do. Recorded nowhere: it is not a send to anybody on the list.</summary>
+    [RelayCommand]
+    private async Task SendMeACopyAsync()
     {
-        "Everyone by email" => Core.Domain.Channel.Email,
-        "Everyone by text" => Core.Domain.Channel.Text,
-        "Everyone by voice" => Core.Domain.Channel.Voice,
-        _ => null,
-    };
+        CopyBusy = true;
+        try
+        {
+            var settings = store.Load();
+            var senders = Session.SendersFor(settings);
+            var message = new OutgoingMessage(Subject, Signed, HasRecording ? RecordingUrl : null, SpeakAloud);
+
+            var ways = new List<(Core.Domain.Channel Channel, string Address, string Shown)>();
+            var missing = new List<string>();
+            var noneChosen = EmailCount + TextCount + VoiceCount == 0;
+
+            if (EmailCount > 0 || noneChosen)
+            {
+                if (settings.Email.Address.Trim() is { Length: > 0 } mine) ways.Add((Core.Domain.Channel.Email, mine, mine));
+                else missing.Add("your e-mail address");
+            }
+            if (TextCount > 0)
+            {
+                if (settings.Twilio.TestNumber.Trim() is { Length: > 0 } mobile)
+                    ways.Add((Core.Domain.Channel.Text, mobile, PhoneFormat.ForDisplay(mobile)));
+                else missing.Add("your own mobile number");
+            }
+
+            var said = new List<string>();
+            foreach (var (channel, address, shown) in ways)
+            {
+                if (!senders.TryGetValue(channel, out var sender) || !sender.IsConfigured)
+                {
+                    said.Add($"{(channel is Core.Domain.Channel.Email ? "Email" : "Texting")} isn’t set up yet, so no copy went that way.");
+                    continue;
+                }
+
+                var outcome = await sender.SendAsync(address, message);
+                Log.Record("send.copy", Log.Details(
+                    ("channel", channel.ToWire()), ("ok", outcome.Status == SendStatus.Sent),
+                    ("address", Redact.Address(address)), ("error", Redact.Failure(outcome.Error))));
+                said.Add(outcome.Status == SendStatus.Sent
+                    ? $"A copy went to {shown} by {(channel is Core.Domain.Channel.Email ? "email" : "text")}."
+                    : $"The copy to {shown} didn’t go: {outcome.Error ?? "the provider gave no reason."}");
+            }
+
+            if (missing.Count > 0)
+                said.Add($"Add {string.Join(" and ", missing)} on the Setup screen to get a copy that way too.");
+            if (VoiceCount > 0)
+                said.Add("For the calls, use “Call me and play it”.");
+
+            CopyLine = said.Count == 0 ? "There was nowhere to send a copy." : string.Join(" ", said);
+        }
+        catch (Exception e)
+        {
+            Log.Failure("send.copy", e);
+            CopyLine = "The copy could not be sent. Check the settings on the Setup screen, then try again.";
+        }
+        finally { CopyBusy = false; }
+    }
+
+    partial void OnSendViaChanged(SendVia value)
+    {
+        SaveDraft();
+        Summarise();
+    }
+
+    private Core.Domain.Channel? Override => SendVia.Channel;
 
     /// <summary>The body as a recipient will read it: signed, once, here — so the
     /// preview, the length shown and what actually leaves are the same string.</summary>
@@ -399,9 +642,10 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
     private void RefreshMessage()
     {
         var signature = Signature.Clean(store.Load().Signature);
+        _signed = signature is not null;
         MessagePreview = Signed;
         SenderLine = signature is not null
-            ? $"Signed \u2014 {signature.Split('\n')[0]}"
+            ? $"Signed — {signature.Split('\n')[0]}"
             : "Nobody has said who these messages are from. Write a signature on the Setup screen.";
 
         // Nothing typed is not a ten-character message; it is no message. Counting the
@@ -410,10 +654,10 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
         LengthLine = Body.Trim().Length == 0
             ? ""
             : segments <= 1
-                ? $"{Signed.Length} characters \u2014 fits in one text message."
-                : $"{Signed.Length} characters \u2014 sends as {segments} text segments, billed separately.";
+                ? $"{Signed.Length} characters — fits in one text message."
+                : $"{Signed.Length} characters — sends as {segments} text segments, billed separately.";
 
-        RefreshCanSend();
+        Summarise();
     }
 
     partial void OnSearchChanged(string value) => Refresh();
@@ -462,6 +706,7 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
     public void FocusGroup(Guid groupId)
     {
         ForgetFollowUp();
+        _follows = null;
         ClearFilters();
         _deselected.Clear();
         SavingGroup = false;
@@ -470,32 +715,72 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
     }
 
     /// <summary>Starts a new send from an earlier one: its words back in the boxes,
-    /// everyone shown, and everyone who already received it unticked. The filters are
-    /// cleared for the same reason as <see cref="FocusGroup"/>: a search left over from
-    /// last time would quietly hide some of the people this is for.</summary>
-    public async Task FollowUpAsync(Guid batchId)
+    /// everyone shown, and who is ticked depending on what it is for.
+    ///
+    /// <paramref name="retry"/> is "Try again" or "Send to the rest": only the people
+    /// that send was for and did not reach are ticked, so retrying a thirty-person group
+    /// stays thirty people. Otherwise it is "Send this to more people": everybody who
+    /// does not already have it is ticked.
+    ///
+    /// Either way, people who may have it — their copy was with the provider when the
+    /// send stopped — are left unticked and the screen says so. The filters are cleared
+    /// as in <see cref="FocusGroup"/>: a search left over from last time would quietly
+    /// hide some of the people this is for.</summary>
+    public async Task FollowUpAsync(Guid batchId, bool retry = false)
     {
         EarlierSend? earlier;
         await using (var db = services.Db())
             earlier = await new MessageLogService(db).EarlierSendAsync(batchId);
         if (earlier is null) return;
+        _follows = earlier;
 
         ClearFilters();
         SavingGroup = false;
         GroupStatus = "";
         Status = "";
         _deselected.Clear();
-        foreach (var id in earlier.AlreadyReceived) _deselected.Add(id);
 
-        Subject = earlier.Subject ?? "";
-        Body = FollowUp.Unsign(earlier.Body, store.Load().Signature);
+        var active = _all.Where(p => p.IsActive).Select(p => p.Id).ToHashSet();
+        if (retry)
+        {
+            foreach (var person in _all.Where(p => !earlier.Missed.Contains(p.Id))) _deselected.Add(person.Id);
+        }
+        else
+        {
+            foreach (var id in earlier.AlreadyReceived) _deselected.Add(id);
+            foreach (var id in earlier.MaybeReceived) _deselected.Add(id);
+        }
 
-        _leftOut = earlier.AlreadyReceived;
-        var leftOut = _leftOutShown = _all.Count(p => p.IsActive && earlier.AlreadyReceived.Contains(p.Id));
-        FollowUpLine = FollowUp.Describe(leftOut, earlier.At.LocalDateTime, DateTime.Now);
+        _filling = true;
+        try
+        {
+            Subject = earlier.Subject ?? "";
+            Body = FollowUp.Unsign(earlier.Body, store.Load().Signature);
+        }
+        finally { _filling = false; }
+        SaveDraft();
+
+        var maybe = earlier.MaybeReceived.Count(active.Contains);
+        FollowUpMaybe = FollowUp.MaybeHaveIt(maybe);
+
+        if (retry)
+        {
+            _leftOut = new HashSet<Guid>();
+            _leftOutShown = 0;
+            FollowUpLine = FollowUp.Retry(earlier.Missed.Count(active.Contains), earlier.At.LocalDateTime, DateTime.Now);
+            FollowUpDetail = "Everybody else is still in the list below, just unticked. Tick anyone who should get it too.";
+        }
+        else
+        {
+            _leftOut = earlier.AlreadyReceived;
+            var leftOut = _leftOutShown = _all.Count(p => p.IsActive && earlier.AlreadyReceived.Contains(p.Id));
+            FollowUpLine = FollowUp.Describe(leftOut, earlier.At.LocalDateTime, DateTime.Now);
+            FollowUpDetail = "They are still in the list below, just unticked. Tick anyone who should hear it again.";
+        }
+
         Refresh();
-
-        Log.Record("send.followup", Log.Details(("batch", batchId), ("leftOut", leftOut)));
+        Log.Record("send.followup", Log.Details(
+            ("batch", batchId), ("retry", retry), ("missed", earlier.Missed.Count), ("maybe", maybe)));
     }
 
     /// <summary>Puts back everybody the follow-up left out, for when the second send
@@ -513,6 +798,8 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
         _leftOut = new HashSet<Guid>();
         _leftOutShown = 0;
         FollowUpLine = "";
+        FollowUpDetail = "";
+        FollowUpMaybe = "";
     }
 
     /// <summary>Opens the box for naming a group. Typing a name that exists adds the
@@ -538,7 +825,7 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
     private async Task SaveGroupAsync()
     {
         var name = GroupName.Clean(NewGroupName);
-        if (name is null) { GroupStatus = "Give the group a name first, such as “Activities committee”."; return; }
+        if (name is null) { GroupStatus = "Give the group a name first, such as “Coaches”."; return; }
 
         var ticked = Rows.Where(r => r.IsSelected).Select(r => r.Id).ToList();
         if (ticked.Count == 0) { GroupStatus = "Tick the people who belong in it first."; return; }
@@ -624,8 +911,8 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
             Groups = TickedGroups.Select(g => g.Id).ToHashSet(),
             Channel = channel,
             BirthdayMonth = month > 0 ? month : null,
-            MinAge = int.TryParse(MinAge, out var min) ? min : null,
-            MaxAge = int.TryParse(MaxAge, out var max) ? max : null,
+            MinAge = int.TryParse(MinAge.Trim(), out var min) ? min : null,
+            MaxAge = int.TryParse(MaxAge.Trim(), out var max) ? max : null,
         };
     }
 
@@ -633,6 +920,7 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
     {
         if (!Loaded) return;
 
+        RefreshColumns();
         var matching = Audience.Select(_all, Filter(), _sort);
         Rows.Clear();
         foreach (var person in matching)
@@ -661,41 +949,123 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
         Summarise();
     }
 
+    // --- choosing channels for everybody ticked ---------------------------------------
+
+    /// <summary>What the last "Choose how these people hear from you" did, and what
+    /// each person had before it, for Undo.</summary>
+    [ObservableProperty] private string _channelsLine = "";
+    private IReadOnlyDictionary<Guid, ChannelSet>? _channelsBefore;
+
+    public bool CanUndoChannels => _channelsBefore is { Count: > 0 };
+    public bool HasChannelsLine => ChannelsLine.Length > 0;
+    partial void OnChannelsLineChanged(string value) => OnPropertyChanged(nameof(HasChannelsLine));
+
+    /// <summary>True when somebody ticked has no way of hearing from you chosen — when
+    /// the button for choosing one for all of them is worth offering.</summary>
+    [ObservableProperty] private bool _anyWithoutChannel;
+
+    /// <summary>Chooses how every ticked person hears from you, by one rule. Pressed by
+    /// the user, never done by an import.</summary>
+    [RelayCommand]
+    private async Task ChooseChannelsAsync(ChannelRuleChoice? choice)
+    {
+        if (choice is null) return;
+        var ticked = Rows.Where(r => r.IsSelected).Select(r => r.Id).ToList();
+        if (ticked.Count == 0) { ChannelsLine = "Tick the people to choose for first."; return; }
+
+        try
+        {
+            await using var db = services.Db();
+            var directory = new DirectoryService(db);
+            var chosen = await directory.SetChannelsAsync(ticked, choice.Rule);
+            _channelsBefore = chosen.Before;
+            ChannelsLine = chosen.Description;
+            Log.Record("channels.choose", Log.Details(
+                ("rule", choice.Rule.ToString()), ("email", chosen.Email), ("text", chosen.Text), ("leftAlone", chosen.LeftAlone)));
+            await ReloadPeopleAsync(db);
+        }
+        catch (Exception e)
+        {
+            Log.Failure("channels.choose", e);
+            ChannelsLine = "That could not be saved, so nothing was changed. Try again, or choose beside each name.";
+        }
+        OnPropertyChanged(nameof(CanUndoChannels));
+    }
+
+    [RelayCommand]
+    private async Task UndoChannelsAsync()
+    {
+        if (_channelsBefore is not { Count: > 0 } before) return;
+        try
+        {
+            await using var db = services.Db();
+            await new DirectoryService(db).RestoreChannelsAsync(before);
+            ChannelsLine = "Put back how everybody was before.";
+            Log.Record("channels.undo", Log.Details(("people", before.Count)));
+            await ReloadPeopleAsync(db);
+        }
+        catch (Exception e)
+        {
+            Log.Failure("channels.undo", e);
+            ChannelsLine = "That could not be undone. Change the channels beside each name instead.";
+        }
+        _channelsBefore = null;
+        OnPropertyChanged(nameof(CanUndoChannels));
+    }
+
+    private async Task ReloadPeopleAsync(AppDbContext db)
+    {
+        _all = await new DirectoryService(db).RecipientsAsync();
+        Refresh();
+    }
+
+    // --- what pressing Send would do ------------------------------------------------
+
     private void Summarise()
     {
-        var summary = Audience.Summarise(Chosen, Override);
+        if (!Loaded) return;
 
-        EmailCount = summary.Count(Core.Domain.Channel.Email);
+        var chosen = Chosen;
+        var summary = Audience.Summarise(chosen, Override);
+        var emails = summary.Count(Core.Domain.Channel.Email);
+
+        var plan = _plan = SendPlan.For(summary, new SendConditions
+        {
+            HasBody = Body.Trim().Length > 0,
+            HasSubject = Subject.Trim().Length > 0,
+            HasSignature = _signed,
+            Blocked = IsBlocked ? "Texts cannot go out from this computer — see above." : null,
+            NotSetUp = [.. BroadcastService.NotSetUp(_senders, chosen, Override).Select(u => (u.Channel, u.Messages))],
+            SetUp = _senders.Where(s => s.Value.IsConfigured).Select(s => s.Key).ToHashSet(),
+            TextsPaced = _paced,
+            TextsCharged = _textsCharged,
+            TextParts = Math.Max(1, Signature.TextSegments(Signed)),
+            Quota = _quota?.After(_emailsSentRecently, emails),
+            TextsLeftToday = _textsLeftToday,
+        });
+
+        EmailCount = emails;
         TextCount = summary.Count(Core.Domain.Channel.Text);
         VoiceCount = summary.Count(Core.Domain.Channel.Voice);
-
-        // Two numbers, because they are different questions once somebody can tick
-        // two channels: how many people hear from you, and how many messages that is.
-        SelectedLine = summary.Messages == summary.WillReceive
-            ? $"{summary.Chosen} selected"
-            : $"{summary.Chosen} selected \u2014 {summary.Messages} messages";
-
-        var cost = TextCount * TextCost + VoiceCount * CallCost;
-        CostTotal = cost.ToString("C2", System.Globalization.CultureInfo.GetCultureInfo("en-US"));
-        CostLine = $"{TextCount} texts at $0.0079 · {VoiceCount} calls at about $0.014 · email is free.";
-        PaceLine = TextCount > 1 && _paced
-            ? $"Texts go out 2 to 11 seconds apart, so {TextCount} of them take {TextPacing.Describe(TextPacing.Estimate(TextCount))}. Leave Yours Truly open until it says it has finished."
-            : "";
+        SelectedLine = plan.SelectedLine;
+        CostTotal = plan.CostTotal;
+        CostLine = plan.CostLine;
+        PaceLine = plan.PaceLine;
+        UnreachableLine = plan.UnreachableLine;
+        AnyUnreachable = summary.Unreachable.Count > 0;
+        AnyWithoutChannel = chosen.Any(p => p.IsActive && p.PreferredChannels.IsEmpty);
+        WarningLine = string.Join("\n", _relayWarning.Length > 0 ? [.. plan.Warnings, _relayWarning] : plan.Warnings);
+        ConfirmTitle = plan.ConfirmTitle;
+        ConfirmDetail = plan.ConfirmDetail;
 
         ShowQuota();
 
-        AnyUnreachable = summary.Unreachable.Count > 0;
-        if (AnyUnreachable)
-        {
-            var names = summary.Unreachable.Take(3).Select(u => u.Person.LastName);
-            var more = summary.Unreachable.Count > 3 ? $" and {summary.Unreachable.Count - 3} more" : "";
-            UnreachableLine =
-                $"{summary.Unreachable.Count} selected {(summary.Unreachable.Count == 1 ? "person has" : "people have")} " +
-                $"no way to receive this — {string.Join(", ", names)}{more}. They will be skipped and listed afterwards.";
-        }
+        // Whatever the confirmation said is out of date now.
+        Confirming = false;
 
         WillReceive = summary.WillReceive;
-        SendLabel = summary.WillReceive == 1 ? "Send to 1 person" : $"Send to {summary.WillReceive} people";
+        SendLabel = plan.SendLabel;
+        RefreshCanSend();
     }
 
     /// <summary>Fills in the Gmail bar for the send as it currently stands.</summary>
@@ -721,92 +1091,106 @@ public sealed partial class SendViewModel(AppServices services, ISettingsStore s
         ShowQuota();
     }
 
+    /// <summary>Send. More than a handful of people and it asks first, in the window,
+    /// saying what will happen; otherwise it goes.</summary>
     [RelayCommand]
     private async Task SendAsync()
     {
         CheckRoute();
         if (IsBlocked)
         {
-            Log.Record("send.blocked", Log.Details(("reason", BlockedReason)));
+            Log.Record("send.blocked", Log.Details(("reason", "route")));
             Status = BlockedReason;
             return;
         }
 
-        var chosen = Chosen;
-        if (chosen.Count == 0 || string.IsNullOrWhiteSpace(Body)) return;
+        Summarise();
+        if (_plan is not { CanSend: true } plan || Sending) return;
 
-        Sending = true;
+        if (plan.NeedsConfirmation)
+        {
+            Confirming = true;
+            Log.Record("send.confirm", Log.Details(("people", plan.Audience.Chosen)));
+            return;
+        }
+
+        await GoAsync();
+    }
+
+    [RelayCommand]
+    private async Task ConfirmSendAsync()
+    {
+        if (!Confirming) return;
+        Confirming = false;
+        await GoAsync();
+    }
+
+    [RelayCommand]
+    private void GoBack()
+    {
+        Confirming = false;
+        Log.Record("send.confirm-declined");
+    }
+
+    /// <summary>Hands the send to the session, which outlives this screen.</summary>
+    private async Task GoAsync()
+    {
+        var chosen = Chosen;
+        if (chosen.Count == 0 || string.IsNullOrWhiteSpace(Body) || Sending) return;
+
+        var settings = store.Load();
+        var sent = new Draft(Subject, Body, Override);
+        Status = "";
+        CopyLine = "";
+
+        Log.Record("send.start", Log.Details(
+            ("chosen", chosen.Count), ("email", EmailCount), ("text", TextCount), ("voice", VoiceCount),
+            ("via", Override?.ToWire() ?? "preference"),
+            ("textVia", settings.TextVia.ToString()),
+            ("voiceMode", HasRecording ? "recording" : SpeakAloud ? "spoken" : "none"),
+            ("body", Redact.Text(Signed)), ("subject", Redact.Text(Subject))));
+
+        var list = services.DatabasePath;
+        var follows = _follows is { } earlier
+                      && earlier.Body == Signed
+                      && (earlier.Subject ?? "") == (string.IsNullOrWhiteSpace(Subject) ? "" : Subject)
+            ? earlier.Id
+            : (Guid?)null;
+        var started = await Session.SendAsync(new SendRequest(
+            Subject, Signed, Describe(chosen.Count), chosen, Override,
+            HasRecording ? RecordingUrl : null, SpeakAloud, follows));
+        if (!started) return;
+        _follows = null;
+
+        // Gone, or as much of it as was going to: the draft has done its job, unless
+        // somebody has started writing the next one meanwhile.
+        if (list is not null && Session.LastEnd is SendEnd.Finished)
+            _drafts.ClearIfStill(list, sent);
+
         try
         {
-            var settings = store.Load();
-            var senders = new Dictionary<Core.Domain.Channel, IMessageSender>
-            {
-                [Core.Domain.Channel.Email] = new EmailSender(new SmtpTransport(), settings.EmailAs),
-                [Core.Domain.Channel.Text] = settings.TextVia switch
-                {
-                    TextTransport.MacMessages => new MessagesTextSender(new AppleScriptRunner()),
-                    TextTransport.AndroidGateway =>
-                        new AndroidGatewayTextSender(new HttpClient(), settings.AndroidGateway),
-                    TextTransport.MacRelay => new RelayTextSender(
-                        new HttpClient { Timeout = RelayTextSender.Patience }, settings.MacRelay),
-                    TextTransport.BlueBubbles => new BlueBubblesTextSender(
-                        new HttpClient { Timeout = BlueBubblesTextSender.Patience }, settings.BlueBubbles),
-                    _ => new TextSender(new TwilioGateway(settings.Twilio), settings.Twilio),
-                },
-                [Core.Domain.Channel.Voice] = new VoiceSender(new TwilioGateway(settings.Twilio), settings.Twilio),
-            };
-
             await using var db = services.Db();
-            var service = new BroadcastService(db, senders, paceTexts: settings.TextVia.NeedsPacing());
-            var progress = new Progress<BroadcastProgress>(p => Status = p.NextTextIn is { } gap
-                ? $"Sending… {p.Done} of {p.Total}. Next text in {Math.Ceiling(gap.TotalSeconds):0} seconds — they go out a few seconds apart so your number is not flagged as spam."
-                : $"Sending… {p.Done} of {p.Total} ({p.Who})");
-
-            Log.Record("send.start", Log.Details(
-                ("chosen", chosen.Count), ("email", EmailCount), ("text", TextCount), ("voice", VoiceCount),
-                ("via", Override?.ToWire() ?? "preference"),
-                ("textVia", settings.TextVia.ToString()),
-                ("voiceMode", HasRecording ? "recording" : SpeakAloud ? "spoken" : "none"),
-                ("body", Redact.Text(Signed)), ("subject", Redact.Text(Subject))));
-
-            var batch = await service.SendAsync(
-                Subject, Signed, Describe(chosen.Count), chosen, progress, Override,
-                HasRecording ? RecordingUrl : null, SpeakAloud);
-
-            var sent = await CountAsync(db, batch.Id, Entities.DeliveryStatus.Sent);
-            var failed = await CountAsync(db, batch.Id, Entities.DeliveryStatus.Failed);
-            var skipped = await CountAsync(db, batch.Id, Entities.DeliveryStatus.Skipped);
-
-            Log.Record("send.done", Log.Details(
-                ("batch", batch.Id), ("sent", sent), ("failed", failed), ("skipped", skipped)));
-
-            Status = $"Sent to {sent} {(sent == 1 ? "person" : "people")}."
-                   + (failed > 0 ? $" {failed} failed." : "")
-                   + (skipped > 0 ? $" {skipped} skipped." : "");
-
             await CountRecentEmailAsync(db);
-            ForgetFollowUp();
         }
-        catch (Exception e)
-        {
-            Log.Failure("send.stopped", e);
-            Status = $"The send stopped. {e.Message} Anything already sent is recorded and will not go out twice.";
-        }
-        finally { Sending = false; }
+        catch (Exception e) { Log.Failure("send.recount", e); }
+
+        ForgetFollowUp();
+        Summarise();
     }
 
-    private static Task<int> CountAsync(AppDbContext db, Guid batchId, Entities.DeliveryStatus status) =>
-        Microsoft.EntityFrameworkCore.EntityFrameworkQueryableExtensions.CountAsync(
-            db.MessageDeliveries, d => d.MessageBatchId == batchId && d.Status == status);
-
-    private string Describe(int count)
+    /// <summary>"see who on Sent messages".</summary>
+    [RelayCommand]
+    private async Task ShowSentAsync()
     {
-        var parts = new List<string>();
-        if (GroupName.Describe([.. TickedGroups.Select(g => g.Name)]) is { Length: > 0 } groups) parts.Add(groups);
-        if (Channel != AnyChannel) parts.Add(Channel);
-        if (BirthdayMonth != AnyMonth) parts.Add($"birthdays in {BirthdayMonth}");
-        if (MinAge.Length > 0 || MaxAge.Length > 0) parts.Add($"ages {(MinAge.Length > 0 ? MinAge : "any")}–{(MaxAge.Length > 0 ? MaxAge : "any")}");
-        if (Search.Length > 0) parts.Add($"matching “{Search}”");
-        return parts.Count == 0 ? $"Everyone active ({count})" : $"{string.Join(", ", parts)} ({count})";
+        if (_showSent is not null) await _showSent();
     }
+
+    public bool CanShowSent => _showSent is not null;
+
+    private string Describe(int count) => AudienceDescription.Describe(
+        count,
+        [.. TickedGroups.Select(g => g.Name)],
+        Channel != AnyChannel ? Channel : null,
+        BirthdayMonth != AnyMonth ? BirthdayMonth : null,
+        MinAge, MaxAge, Search);
 }

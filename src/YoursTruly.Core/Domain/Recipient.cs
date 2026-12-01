@@ -59,6 +59,23 @@ public sealed record Recipient(
     /// <summary>"Ashgrove, Adelaide", as the list is ordered.</summary>
     public string SortName => $"{LastName}, {FirstName}";
 
+    /// <summary>True when the file printed this number without its area code and the
+    /// one in Setup was put in front of it. Still sent to — it is usually right — but
+    /// worth saying beside the number, since when it is wrong it is a stranger's.</summary>
+    public bool PhoneAreaCodeAssumed { get; init; }
+
+    /// <summary>Typed in on the People screen rather than read from a file. Only these
+    /// can be renamed or taken off the list by hand: an imported name is how the next
+    /// import recognises the same person.</summary>
+    public bool AddedByHand { get; init; }
+
+    /// <summary>The area code that was put in front of the number, for a line such as
+    /// "area code assumed (435)"; null when the number was printed whole.</summary>
+    public string? AssumedAreaCode =>
+        PhoneAreaCodeAssumed && Phone is { Length: 12 } p && p.StartsWith("+1", StringComparison.Ordinal)
+            ? p[2..5]
+            : null;
+
     /// <summary>The phone as people read it, rather than as a service dials it.</summary>
     public string PhoneForDisplay => PhoneFormat.ForDisplay(Phone);
 

@@ -1,0 +1,54 @@
+# Weekly pull requests for package and action updates. Each one runs CI on all three
+# platforms before it can be merged, and packages.lock.json is updated with it.
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    groups:
+      # The Avalonia packages only work as one build.
+      avalonia:
+        patterns:
+          - "Avalonia"
+          - "Avalonia.*"
+          - "AvaloniaUI.*"
+      # EF Core with its design-time package, and dotnet-ef from dotnet-tools.json
+      # with them. If a pull request moves one without the other, match them by hand.
+      efcore:
+        patterns:
+          - "Microsoft.EntityFrameworkCore*"
+          - "dotnet-ef"
+      # The library that installs updates and the tool that packs them: one version.
+      velopack:
+        patterns:
+          - "Velopack"
+          - "vpk"
+      test:
+        patterns:
+          - "xunit*"
+          - "Microsoft.NET.Test.Sdk"
+      everything-else:
+        patterns:
+          - "*"
+    ignore:
+      # xunit v3 is a migration, not an update.
+      - dependency-name: "xunit"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "xunit.runner.visualstudio"
+        update-types: ["version-update:semver-major"]
+      # The app targets .NET 10; the packages that ship with it stay on 10.x.
+      - dependency-name: "Microsoft.EntityFrameworkCore*"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "System.Security.Cryptography.*"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"

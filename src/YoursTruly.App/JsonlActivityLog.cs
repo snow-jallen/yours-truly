@@ -24,7 +24,9 @@ public sealed class JsonlActivityLog : IActivityLog
     public JsonlActivityLog(string folder, int keepDays = 30)
     {
         _folder = folder;
-        Directory.CreateDirectory(folder);
+        // Owner-only, folder and files: the log is careful about what it says, but it
+        // is still a record of what was done with somebody's directory.
+        OwnerOnly.Folder(folder);
         Tidy(keepDays);
         Record("session.start", Log.Details(
             ("version", Version),
@@ -66,6 +68,12 @@ public sealed class JsonlActivityLog : IActivityLog
 
             lock (_gate)
             {
+                var file = TodaysFile;
+                if (!File.Exists(file))
+                {
+                    try { using var _ = new FileStream(file, OwnerOnly.NewFile(FileMode.CreateNew)); }
+                    catch (IOException) { /* made in the meantime; append to it */ }
+                }
                 File.AppendAllText(TodaysFile, JsonSerializer.Serialize(line, Compact) + Environment.NewLine,
                     Encoding.UTF8);
             }
@@ -86,7 +94,7 @@ public sealed class JsonlActivityLog : IActivityLog
             chain.Add(new Dictionary<string, object?>(StringComparer.Ordinal)
             {
                 ["type"] = current.GetType().FullName,
-                ["message"] = Redact.Failure(current.Message),
+                ["message"] = Redact.Failure(Redact.Path(current.Message)),
                 ["where"] = Where(current),
             });
         }
@@ -100,7 +108,7 @@ public sealed class JsonlActivityLog : IActivityLog
         var frames = (error.StackTrace ?? "")
             .Split('\n')
             .Select(line => line.Trim())
-            .Where(line => line.Contains("Yours Truly.", StringComparison.Ordinal))
+            .Where(line => line.Contains("YoursTruly.", StringComparison.Ordinal))
             .Take(6);
         return string.Join(" | ", frames);
     }
@@ -136,7 +144,8 @@ public sealed class JsonlActivityLog : IActivityLog
         }
         catch (Exception e)
         {
-            return $"The log could not be read: {e.Message}";
+            Failure("log.read", e);
+            return "Yours Truly could not read its log just now. Try again in a moment.";
         }
     }
 }

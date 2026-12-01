@@ -6,7 +6,7 @@ namespace YoursTruly.Tests;
 
 public sealed class MessagesTextSenderTests
 {
-    private sealed class FakeOsascript(int exitCode = 0, string error = "", bool available = true)
+    private sealed class FakeOsascript(int exitCode = 0, string error = "", bool available = true, Exception? throws = null)
         : IAppleScriptRunner
     {
         public List<(string Script, IReadOnlyList<string> Arguments)> Runs { get; } = [];
@@ -15,12 +15,13 @@ public sealed class MessagesTextSenderTests
         public Task<AppleScriptResult> RunAsync(string script, IReadOnlyList<string> arguments, CancellationToken ct)
         {
             Runs.Add((script, arguments));
+            if (throws is not null) throw throws;
             return Task.FromResult(new AppleScriptResult(exitCode, "", error));
         }
     }
 
     private static MessagesTextSender Sender(IAppleScriptRunner runner) =>
-        new(runner, pause: TimeSpan.Zero);
+        new(runner);
 
     private static OutgoingMessage Message(string body = "Dinner Friday at 6:30.") => new("", body);
 
@@ -73,7 +74,75 @@ public sealed class MessagesTextSenderTests
 
         Assert.Equal(SendStatus.Failed, outcome.Status);
         Assert.Contains("only works on a Mac", outcome.Error!, StringComparison.Ordinal);
+        Assert.Contains("Yours Truly on a Mac", outcome.Error!, StringComparison.Ordinal);
+        Assert.Contains("BlueBubbles", outcome.Error!, StringComparison.Ordinal);
+        Assert.Contains("Android", outcome.Error!, StringComparison.Ordinal);
         Assert.Contains("Twilio", outcome.Error!, StringComparison.Ordinal);
+        Assert.True(outcome.StopsRoute);
+    }
+
+    [Fact]
+    public async Task It_leaves_the_pacing_to_the_route_and_adds_no_pause_of_its_own()
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < 3; i++)
+            await Sender(new FakeOsascript()).SendAsync("+14355550101", Message());
+
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"{watch.Elapsed}");
+    }
+
+    [Fact]
+    public async Task Whatever_osascript_said_stays_off_the_screen()
+    {
+        var osascript = new FakeOsascript(1, "execution error: Messages got an error: Can't get chat id \"any;-;+14355550101\". (-1728)");
+        var outcome = await Sender(osascript).SendAsync("+14355550101", Message());
+
+        Assert.Equal(SendStatus.Failed, outcome.Status);
+        Assert.Contains("Messages refused to send", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("-1728", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("execution error", outcome.Error!, StringComparison.Ordinal);
+        Assert.Equal(MessagesReasons.Refused, outcome.Reason);
+    }
+
+    [Fact]
+    public async Task Messages_that_never_answers_is_reported_honestly_and_stops_the_route()
+    {
+        var osascript = new FakeOsascript(throws: new TimeoutException());
+        var outcome = await Sender(osascript).SendAsync("+14355550101", Message());
+
+        // It may have gone: Messages got the request before it stopped answering.
+        Assert.Equal(SendStatus.Unknown, outcome.Status);
+        Assert.Contains("didn't answer within a minute", outcome.Error!, StringComparison.Ordinal);
+        Assert.Contains("may or may not have gone", outcome.Error!, StringComparison.Ordinal);
+        Assert.Equal(MessagesReasons.NoAnswer, outcome.Reason);
+        Assert.True(outcome.StopsRoute);
+    }
+
+    [Fact]
+    public async Task A_failure_to_run_osascript_at_all_does_not_show_its_message()
+    {
+        var osascript = new FakeOsascript(throws: new InvalidOperationException("/usr/bin/osascript: No such file (errno 2)"));
+        var outcome = await Sender(osascript).SendAsync("+14355550101", Message());
+
+        Assert.DoesNotContain("errno", outcome.Error!, StringComparison.Ordinal);
+        Assert.DoesNotContain("/usr/bin", outcome.Error!, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Cancelling_a_send_is_not_recorded_as_a_failure()
+    {
+        var osascript = new FakeOsascript(throws: new OperationCanceledException());
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Sender(osascript).SendAsync("+14355550101", Message(), cancelled.Token));
+    }
+
+    [Fact]
+    public void The_real_runner_gives_messages_a_minute_and_no_more()
+    {
+        Assert.Equal(TimeSpan.FromMinutes(1), new AppleScriptRunner().Limit);
     }
 
     [Fact]
@@ -95,6 +164,8 @@ public sealed class MessagesTextSenderTests
         Assert.Contains("Privacy & Security", outcome.Error!, StringComparison.Ordinal);
         Assert.Contains("Automation", outcome.Error!, StringComparison.Ordinal);
         Assert.DoesNotContain("-1743", outcome.Error!, StringComparison.Ordinal);
+        Assert.Equal(MessagesReasons.NotAllowed, outcome.Reason);
+        Assert.True(outcome.StopsRoute);
     }
 
     [Fact]
